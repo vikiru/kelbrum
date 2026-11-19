@@ -6,7 +6,10 @@ plans
 public/data/*.json
 src/data/*.json
 experiments/
-src/packages/data/
+src/packages/data/**
+!src/packages/data/manual/
+!src/packages/data/manual/anime_excluded_ids.jsonl
+
 build
 
 todos.md
