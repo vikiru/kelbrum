@@ -45,7 +45,14 @@ from recommender.scoring import (
 )
 from recommender.structure_policy import NarrativeStructure
 from recommender.synopsis_fusion import resolve_sigmoid_gate_params
-from recommender.union import PathEvidence, UnionCandidate
+from recommender.union import (
+    PATH_GROUPS,
+    PathEvidence,
+    RetrievalPath,
+    UnionCandidate,
+    build_union,
+    validate_retrieval_paths,
+)
 
 
 @dataclass(frozen=True)
@@ -319,10 +326,29 @@ def test_synopsis_fusion_scalar_vectorized_parity() -> None:
         )
 
 
-def test_synopsis_fusion_uses_three_active_paths_by_default() -> None:
-    score = fuse_synopsis_scores(0.8, 0.4, 0.4)
+def test_default_synopsis_fusion_blends_embedding_and_bm25() -> None:
+    assert fuse_synopsis_scores(0.30, 0.90, 0.80) == pytest.approx(0.79)
+    scores = fuse_synopsis_vectors(np.array([0.30]), np.array([0.90]), np.array([0.80]))
+    assert scores[0] == pytest.approx(0.79)
 
-    assert score > fuse_synopsis_scores(0.0, 0.4, 0.4)
+
+@pytest.mark.parametrize(
+    ('path', 'expected'),
+    [(RetrievalPath.BM25, 0.60), (RetrievalPath.EMBEDDING, 0.80)],
+)
+def test_synopsis_fusion_uses_full_weight_for_a_single_fitted_channel(path: RetrievalPath, expected: float) -> None:
+    assert fuse_synopsis_scores(0.30, 0.90, 0.80, active_paths=(path,)) == pytest.approx(expected)
+    scores = fuse_synopsis_vectors(np.array([0.30]), np.array([0.90]), np.array([0.80]), active_paths=(path,))
+    assert scores[0] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize('path', list(RetrievalPath))
+def test_retrieval_path_registry_accepts_enum_and_string(path: RetrievalPath) -> None:
+    assert validate_retrieval_paths((path.value,)) == (path,)
+    assert validate_retrieval_paths((path,)) == (path.value,)
+    assert path in PATH_GROUPS
+    evidence = build_union(((path.value, ((2, 0.5),)),))[0].evidence
+    assert evidence[0].path == path.value
 
 
 def test_synopsis_fusion_uses_two_active_paths_when_bm25_is_disabled() -> None:
@@ -573,7 +599,7 @@ def test_pure_tone_contradiction_guard_protects_multi_tonal_anchors() -> None:
         assert res_guarded[0].score >= res_unguarded[0].score * 0.80
 
 
-def test_prepare_catalogue_tags_csr_matches_salience_sqrt_idf_metric() -> None:
+def test_prepare_catalogue_tags_csr_matches_curated_salience_metric() -> None:
     frame = pl.DataFrame(
         {
             'mal_id': [1, 2, 3, 4],

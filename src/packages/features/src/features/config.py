@@ -44,6 +44,7 @@ class FeatureConfig(msgspec.Struct, frozen=True):
     source_snapshot_id: str | None = None
     include_studios: bool = False
     include_tfidf: bool = False
+    # Materialize the BM25 block for reuse. The recommender controls its scoring channels separately.
     include_bm25: bool = False
     include_lsa: bool = False
     synopsis_ngram_range: tuple[int, int] = (1, 2)

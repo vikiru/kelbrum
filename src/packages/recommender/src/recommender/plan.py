@@ -10,8 +10,9 @@ from recommender.language_policy import DEFAULT_LANGUAGE_COMPATIBILITY_POLICY, L
 from recommender.properties import SimilarityProperty
 from recommender.ranking import RankingPolicy, ScoreDescending
 from recommender.rating_policy import RatingPolicy
-from recommender.scoring import DEFAULT_SYNOPSIS_SCORING_PATHS, ScoringProperty, default_scoring_properties
+from recommender.scoring import ScoringProperty, default_scoring_properties
 from recommender.structure_policy import DEFAULT_NARRATIVE_STRUCTURE_POLICY, NarrativeStructurePolicy
+from recommender.synopsis_fusion import DEFAULT_SYNOPSIS_SCORING_PATHS, SYNOPSIS_SCORING_PATHS
 from recommender.union import (
     DEFAULT_RETRIEVAL_PATHS,
     UNION_POLICY_IDENTITY,
@@ -19,13 +20,12 @@ from recommender.union import (
     validate_retrieval_paths,
 )
 
-SYNOPSIS_SCORING_PATHS = ('bm25', 'lsa', 'embedding')
-
 
 class RecommenderPlan(msgspec.Struct, frozen=True):
     """Declare recommender policies without holding prepared runtime indexes."""
 
     retrieval_paths: tuple[str, ...] = DEFAULT_RETRIEVAL_PATHS
+    # Scoring channels can be fitted without acting as independent retrieval paths.
     scoring_paths: tuple[str, ...] = DEFAULT_SYNOPSIS_SCORING_PATHS
     scoring_properties: tuple[ScoringProperty, ...] = msgspec.field(default_factory=default_scoring_properties)
     ranking_policy: RankingPolicy = msgspec.field(default_factory=ScoreDescending)

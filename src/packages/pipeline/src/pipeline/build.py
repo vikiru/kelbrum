@@ -30,7 +30,7 @@ from recommender.contracts import RecommendationConfig, RecommendationResult
 from recommender.inputs import RecommenderInputs
 from recommender.pipeline import Recommender
 from recommender.plan import RecommenderPlan
-from recommender.union import DEFAULT_RETRIEVAL_PATHS
+from recommender.union import DEFAULT_RETRIEVAL_PATHS, RetrievalPath
 from storage.hashing import sha256_file
 from storage.json_io import write_json
 
@@ -125,12 +125,12 @@ def build_pipeline(
 
 
 def _default_recommender_plan(feature_config: FeatureConfig) -> RecommenderPlan:
-    """Translate feature flags into the default retrieval composition and calibrated embedding gates."""
+    """Configure standalone retrieval and gate calibration, keeping the default scoring blend."""
     disabled_paths = {
         path
         for path, enabled in (
-            ('bm25', feature_config.include_bm25),
-            ('lsa', feature_config.include_lsa),
+            (RetrievalPath.BM25, feature_config.include_bm25),
+            (RetrievalPath.LSA, feature_config.include_lsa),
         )
         if not enabled
     }

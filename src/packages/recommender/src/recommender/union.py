@@ -159,8 +159,12 @@ RETRIEVAL_REDUCER_POLICY = {
     'invalid_scores': 'discard-non-finite-and-non-positive',
 }
 RETRIEVAL_PATH_ORDER = AVAILABLE_RETRIEVAL_PATHS
-SEMANTIC_EVIDENCE_PATHS = frozenset({'bm25', 'char_3_5g_tfidf', 'lsa', 'embedding'})
-CATEGORICAL_EVIDENCE_PATHS = frozenset({'genres', 'themes', 'tags', 'demographic', 'studio', 'weighted-v2'})
+SEMANTIC_EVIDENCE_PATHS = frozenset(path for path, group in PATH_GROUPS.items() if group == RetrievalGroup.SEMANTIC)
+STRUCTURED_GROUP_PATHS = frozenset(path for path, group in PATH_GROUPS.items() if group == RetrievalGroup.STRUCTURED)
+NEIGHBOURHOOD_GROUP_PATHS = frozenset(
+    path for path, group in PATH_GROUPS.items() if group == RetrievalGroup.NEIGHBOURHOOD
+)
+CATEGORICAL_EVIDENCE_PATHS = frozenset(PATH_GROUPS) - SEMANTIC_EVIDENCE_PATHS
 DEFAULT_RETRIEVAL_GROUP_BUDGET = RetrievalGroupBudget()
 UNION_POLICY_IDENTITY = 'evidence-union-v2'
 
@@ -194,11 +198,11 @@ def reduce_path_results(
 
     slot_key_by_id = franchise_id_by_id if franchise_id_by_id is not None else story_line_entrypoint_by_id
     group_scores = _collect_group_scores(path_results, slot_key_by_id)
-    group_limits = {
-        'semantic': budgets.semantic,
-        'structured': budgets.structured,
-        'neighbourhood': budgets.neighbourhood,
-        'affinity': budgets.affinity,
+    group_limits: dict[str, int] = {
+        RetrievalGroup.SEMANTIC: budgets.semantic,
+        RetrievalGroup.STRUCTURED: budgets.structured,
+        RetrievalGroup.NEIGHBOURHOOD: budgets.neighbourhood,
+        RetrievalGroup.AFFINITY: budgets.affinity,
     }
     selected_by_group = tuple(
         GroupSelection(group, tuple(sorted(_top_candidate_ids(scores, group_limits[group]))))
@@ -229,7 +233,7 @@ def _collect_group_scores(
         group = PATH_GROUPS[path]
         candidates = group_scores.setdefault(group, {})
         # Keep raw similarities for structured/semantic paths so weak hits don't crowd out stronger ones.
-        if group in ('structured', 'semantic'):
+        if group in (RetrievalGroup.STRUCTURED, RetrievalGroup.SEMANTIC):
             scale = 1.0
         else:
             valid_scores = [score for _, score in results if isfinite(score) and score > 0.0]

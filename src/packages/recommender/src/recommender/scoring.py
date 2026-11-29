@@ -129,7 +129,13 @@ from recommender.synopsis_fusion import (
 from recommender.synopsis_fusion import (
     sigmoid_embedding_gate_array as sigmoid_embedding_gate_array,
 )
-from recommender.union import UnionCandidate
+from recommender.union import (
+    NEIGHBOURHOOD_GROUP_PATHS,
+    SEMANTIC_EVIDENCE_PATHS,
+    STRUCTURED_GROUP_PATHS,
+    RetrievalPath,
+    UnionCandidate,
+)
 
 SYNOPSIS_WEIGHT = 0.41
 CROSS_GROUP_CONFIDENCE_MULTIPLIER = 0.04
@@ -142,9 +148,8 @@ GATED_TRANSFER_THRESHOLD = 0.08
 GATED_TRANSFER_FACTOR = 0.50
 EMBEDDING_CONFIDENCE_GATE = EMBEDDING_GATE_HIGH
 
-SEMANTIC_GROUP_PATHS = frozenset({'bm25', 'lsa', 'embedding', 'char_3_5g_tfidf', 'char_tfidf', 'char'})
-STRUCTURED_GROUP_PATHS = frozenset({'genres', 'themes', 'tags'})
-NEIGHBOURHOOD_GROUP_PATHS = frozenset({'weighted-v2'})
+# The evidence API also accepts legacy names that are outside the configurable path registry.
+SEMANTIC_GROUP_PATHS = SEMANTIC_EVIDENCE_PATHS | {'char_tfidf', 'char'}
 
 
 def _prepare_source_scoring_context(
@@ -320,7 +325,11 @@ def _compute_base_similarity(
                         rating_embedding_cosine[candidate.anime_id]
                         if candidate.anime_id in rating_embedding_cosine
                         else next(
-                            (float(evidence.score) for evidence in candidate.evidence if evidence.path == 'embedding'),
+                            (
+                                float(evidence.score)
+                                for evidence in candidate.evidence
+                                if evidence.path == RetrievalPath.EMBEDDING
+                            ),
                             0.50,
                         )
                     )
@@ -332,7 +341,11 @@ def _compute_base_similarity(
             candidate_embedding_cosines = np.array(
                 [
                     next(
-                        (float(evidence.score) for evidence in candidate.evidence if evidence.path == 'embedding'),
+                        (
+                            float(evidence.score)
+                            for evidence in candidate.evidence
+                            if evidence.path == RetrievalPath.EMBEDDING
+                        ),
                         0.50,
                     )
                     for candidate in candidates
@@ -358,11 +371,11 @@ def _compute_base_similarity(
         embedding_scores = np.zeros(num_candidates, dtype=np.float64)
         for index, candidate in enumerate(candidates):
             for item in candidate.evidence:
-                if item.path == 'bm25':
+                if item.path == RetrievalPath.BM25:
                     bm25_scores[index] = item.score
-                elif item.path == 'lsa':
+                elif item.path == RetrievalPath.LSA:
                     lsa_scores[index] = item.score
-                elif item.path == 'embedding':
+                elif item.path == RetrievalPath.EMBEDDING:
                     embedding_scores[index] = sigmoid_embedding_gate(item.score, slope=gate_slope, center=gate_center)
         synopsis_scores = fuse_synopsis_vectors(
             bm25_scores,
@@ -798,7 +811,7 @@ def score_candidates(
             float(rating_embedding_cosine[candidate_id])
             if rating_embedding_cosine is not None and candidate_id in rating_embedding_cosine
             else next(
-                (float(item.score) for item in candidate.evidence if item.path == 'embedding'),
+                (float(item.score) for item in candidate.evidence if item.path == RetrievalPath.EMBEDDING),
                 None,
             )
         )
