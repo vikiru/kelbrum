@@ -2,28 +2,41 @@
 
 import csv
 from collections import defaultdict
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 
 import msgspec
 
+from anime_catalogue.tags import Tag
 from config import derive_payload_identity
 from config.manual_data import MANUAL_TAGS_CSV_PATH
-from features.tags import Tag, TagAssignment
 
 TAG_ASSIGNMENTS_VERSION = 'manual-tag-csv-v1'
-MANUAL_TAG_CSV_PATH = MANUAL_TAGS_CSV_PATH
+_DEFAULT_TAG_ORDER: dict[str, int] = {tag.value: index for index, tag in enumerate(Tag)}
 
 
-def manual_tag_csv_hash(path: Path = MANUAL_TAG_CSV_PATH) -> str:
+class TagAssignment(msgspec.Struct, frozen=True):
+    """Curated assignment of one or more tags to one or more anime IDs."""
+
+    anime_ids: tuple[int, ...]
+    tag_ids: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not self.anime_ids or any(anime_id <= 0 for anime_id in self.anime_ids):
+            raise ValueError('tag assignment IDs must be positive')
+        if not self.tag_ids or any(not tag_id for tag_id in self.tag_ids):
+            raise ValueError('tag assignments must contain tag IDs')
+
+
+def manual_tag_csv_hash(path: Path = MANUAL_TAGS_CSV_PATH) -> str:
     """Return a content fingerprint for the optional tag CSV."""
     return sha256(path.read_bytes()).hexdigest() if path.is_file() else ''
 
 
 class TagAssignmentRegistry(msgspec.Struct, frozen=True):
-    """Versioned assignment resource consumed by feature assembly."""
+    """Versioned assignment resource consumed by processing and feature assembly."""
 
     version: str
     assignments: tuple[TagAssignment, ...]
@@ -46,8 +59,28 @@ class TagAssignmentRegistry(msgspec.Struct, frozen=True):
         return derive_payload_identity(self)
 
 
+def apply_tag_assignments(
+    anime_ids: Iterable[int],
+    assignments: Iterable[TagAssignment],
+    tag_order: dict[str, int] | None = None,
+) -> dict[int, tuple[str, ...]]:
+    """Return deterministic tag assignments for IDs present in the catalogue."""
+    available_ids = set(anime_ids)
+    result: dict[int, set[str]] = {}
+    for assignment in assignments:
+        for anime_id in assignment.anime_ids:
+            if anime_id in available_ids:
+                result.setdefault(anime_id, set()).update(assignment.tag_ids)
+    order = _DEFAULT_TAG_ORDER if tag_order is None else tag_order
+    fallback_rank = len(order)
+    return {
+        anime_id: tuple(sorted(values, key=lambda tag_id: (order.get(tag_id, fallback_rank), tag_id)))
+        for anime_id, values in result.items()
+    }
+
+
 def load_manual_tag_assignments(
-    path: Path = MANUAL_TAG_CSV_PATH,
+    path: Path = MANUAL_TAGS_CSV_PATH,
     *,
     known_anime_ids: Collection[int] | None = None,
 ) -> tuple[TagAssignment, ...]:

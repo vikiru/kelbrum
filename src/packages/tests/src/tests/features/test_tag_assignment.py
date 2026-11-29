@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from features.tag_assignment import load_manual_tag_assignments
+from anime_catalogue.tag_assignment import load_manual_tag_assignments
 
 
 def test_manual_tag_loader_preserves_multirow_assignments(tmp_path: Path) -> None:
