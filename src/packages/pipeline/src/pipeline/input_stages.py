@@ -5,10 +5,13 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
+from config import bind_logger
 from fetch.contracts import TenraiAnimeEntry
 from fetch.filters import CatalogueFilters
 from pipeline.contracts import CatalogueClient
 from storage.json_io import read_json
+
+log = bind_logger(package='pipeline', stage='enrichment')
 
 
 def load_or_fetch(
@@ -39,14 +42,19 @@ def load_or_enrich(
     profile: str,
 ) -> list[TenraiAnimeEntry]:
     """Reuse a full-entry artifact or enrich the requested catalogue entries."""
+    requested_ids = tuple(entry.mal_id for entry in entries)
     if full_artifact.is_file() and not overwrite:
-        expected_ids = tuple(sorted(entry.mal_id for entry in entries))
+        expected_ids = tuple(sorted(requested_ids))
         enriched_entries = read_json(full_artifact, list[TenraiAnimeEntry])
-        _validate_enrichment_artifact(client, enriched_entries, full_artifact, profile, expected_ids)
-        return enriched_entries
+        enriched_ids = tuple(sorted(entry.mal_id for entry in enriched_entries))
+        if enriched_ids == expected_ids:
+            _validate_enrichment_artifact(client, enriched_entries, full_artifact, profile, expected_ids)
+            return enriched_entries
+        log.warning('Rebuilding enrichment {} because its IDs do not match the snapshot.', full_artifact)
+        overwrite = True
     return list(
         client.enrich(
-            tuple(entry.mal_id for entry in entries),
+            requested_ids,
             full_artifact,
             overwrite=overwrite,
             profile=profile,

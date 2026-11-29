@@ -285,7 +285,7 @@ def test_scoped_min_year_update_preserves_existing_catalogue_and_manifest(tmp_pa
     assert saved_manifest.record_count == 3
 
 
-def test_update_ids_preserves_untouched_catalogue_and_creates_missing_full_artifact(tmp_path: Path) -> None:
+def test_update_ids_preserves_untouched_catalogue_without_publishing_partial_enrichment(tmp_path: Path) -> None:
     snapshot_path = tmp_path / 'catalogue.json'
     full_path = tmp_path / 'catalogue-full.json'
 
@@ -314,6 +314,5 @@ def test_update_ids_preserves_untouched_catalogue_and_creates_missing_full_artif
     assert saved_snapshot[20] == updated_20
     assert saved_snapshot[30] == new_30
 
-    assert full_path.is_file()
-    saved_full = {entry.mal_id: entry for entry in read_json(full_path, list[TenraiAnimeEntry])}
-    assert saved_full == {20: updated_20, 30: new_30}
+    assert not full_path.exists()
+    assert not full_path.with_name(f'{full_path.stem}.manifest.json').exists()

@@ -1,19 +1,33 @@
 from collections.abc import Sequence
 from pathlib import Path
 
-from fetch.contracts import TenraiAnimeEntry
+import pytest
+
+from fetch.contracts import TenraiAnimeEntry, TenraiListResponse
 from fetch.filters import CatalogueFilters
+from fetch.updates import update_anime_records
+from pipeline.__main__ import _catalogue_profile
 from pipeline.input_stages import load_or_enrich, load_or_fetch
-from storage.json_io import write_json
+from storage.json_io import read_json, write_json
 
 
 class FakeCatalogueClient:
     route_name = 'fixture-route'
+    catalogue_url = 'https://test.example/catalogue'
 
     def __init__(self, entries: list[TenraiAnimeEntry]) -> None:
         self.entries = entries
         self.catalogue_calls: list[tuple[Path, Path]] = []
         self.enrich_calls: list[tuple[tuple[int, ...], Path]] = []
+
+    def full_entry(self, anime_id: int) -> TenraiAnimeEntry:
+        return next(entry for entry in self.entries if entry.mal_id == anime_id)
+
+    def catalogue_page(self, page: int, *, filters: CatalogueFilters) -> TenraiListResponse[TenraiAnimeEntry]:
+        raise AssertionError(f'Targeted update should never request page {page} with filters {filters}')
+
+    def wait(self) -> None:
+        pass
 
     def catalogue(
         self,
@@ -36,7 +50,8 @@ class FakeCatalogueClient:
         overwrite: bool,
         profile: str | None,
     ) -> list[TenraiAnimeEntry]:
-        del overwrite, profile
+        del profile
+        assert overwrite == output_path.exists()
         self.enrich_calls.append((tuple(anime_ids), output_path))
         write_json(output_path, self.entries)
         return self.entries
@@ -56,3 +71,33 @@ def test_input_workflow_uses_only_explicit_temporary_paths(tmp_path: Path) -> No
     assert client.catalogue_calls == [(checkpoint, snapshot)]
     assert client.enrich_calls == [((20,), full_artifact)]
     assert set(tmp_path.iterdir()) == {snapshot, full_artifact}
+
+
+@pytest.mark.parametrize('existing_full_ids', [(), (1,), (1, 2)], ids=['missing', 'partial', 'complete'])
+def test_targeted_update_resolves_enrichment_coverage(tmp_path: Path, existing_full_ids: tuple[int, ...]) -> None:
+    records = [TenraiAnimeEntry(mal_id=i, title=f'Anime {i}', synopsis='A forest adventure.') for i in (1, 2, 3)]
+    client = FakeCatalogueClient(records)
+    snapshot = tmp_path / 'snapshot.json'
+    full_artifact = tmp_path / 'full.json'
+    manifest = tmp_path / 'full.manifest.json'
+    write_json(snapshot, records[:2])
+    if existing_full_ids:
+        write_json(full_artifact, [entry for entry in records if entry.mal_id in existing_full_ids])
+
+    profile = _catalogue_profile('default')
+    update_anime_records(
+        client,
+        [3],
+        snapshot_path=snapshot,
+        full_artifact_path=full_artifact,
+        profile_name=profile.name,
+    )
+
+    assert manifest.is_file() == (existing_full_ids == (1, 2))
+    updated_snapshot = read_json(snapshot, list[TenraiAnimeEntry])
+    assert updated_snapshot == records
+    assert load_or_enrich(client, updated_snapshot, full_artifact, overwrite=False, profile='default') == records
+    expected_calls: list[tuple[tuple[int, ...], Path]] = (
+        [] if existing_full_ids == (1, 2) else [((1, 2, 3), full_artifact)]
+    )
+    assert client.enrich_calls == expected_calls
