@@ -48,7 +48,10 @@ def emit_event(log: loguru.Logger, event: LogEvent) -> None:
         artifact_bytes=event.artifact_bytes,
         error_code=event.error_code,
     )
-    bound.debug('structured event')
+    if event.error_code is not None:
+        bound.error('structured event')
+    else:
+        bound.debug('structured event')
 
 
 def peak_memory_mb() -> float:
