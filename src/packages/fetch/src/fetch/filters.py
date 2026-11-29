@@ -53,6 +53,41 @@ class CatalogueFilters(msgspec.Struct, frozen=True):
             sfw_strict=False,
         )
 
+    def has_temporal_scope(self) -> bool:
+        """Return whether any year or date range filter narrows the catalogue scan."""
+        return any(
+            value is not None
+            for value in (
+                self.min_year,
+                self.max_year,
+                self.start_date,
+                self.end_date,
+                self.added_after,
+                self.added_before,
+            )
+        )
+
+    def with_temporal_scope(
+        self,
+        *,
+        min_year: int | None = None,
+        max_year: int | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        added_after: str | None = None,
+        added_before: str | None = None,
+    ) -> 'CatalogueFilters':
+        """Return a copy of these filters narrowed by any provided year/date bounds."""
+        return msgspec.structs.replace(
+            self,
+            min_year=min_year if min_year is not None else self.min_year,
+            max_year=max_year if max_year is not None else self.max_year,
+            start_date=start_date if start_date is not None else self.start_date,
+            end_date=end_date if end_date is not None else self.end_date,
+            added_after=added_after if added_after is not None else self.added_after,
+            added_before=added_before if added_before is not None else self.added_before,
+        )
+
     def signature(self) -> tuple[tuple[str, str], ...]:
         """Return the stable request settings used to validate a resume."""
         return tuple(sorted((key, str(value)) for key, value in self.as_params(1).items() if key != 'page'))

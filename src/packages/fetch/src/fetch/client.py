@@ -11,12 +11,11 @@ from config import Settings, bind_logger
 from fetch.catalogue import FetchSummary, acquire_catalogue
 from fetch.contracts import TenraiAnimeEntry, TenraiListResponse  # noqa: TC001
 from fetch.enrichment import enrich_entries
-from fetch.errors import FetchError
 from fetch.filters import CatalogueFilters
 from fetch.profiles import CatalogueProfile  # noqa: TC001
 from fetch.quality import CatalogueAcceptancePolicy
 from fetch.routes import CatalogueRoute  # noqa: TC001
-from fetch.transport import TenraiTransport
+from fetch.transport import FetchError, TenraiTransport
 from fetch.updates import UpdateResult, update_anime_records, update_profile_catalogue
 
 
