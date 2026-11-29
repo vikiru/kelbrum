@@ -1,22 +1,45 @@
 """Default feature configuration values."""
 
-DEFAULT_YEAR_BOUNDARIES = (1917, 1980, 1992, 2008, 2016, 2021, 2025)
-DEFAULT_EPISODE_BOUNDARIES = (1, 12, 17, 29, 51, 101, 301, 500, 1000)
-DEFAULT_DURATION_BOUNDARIES = (0, 6, 12, 21, 31, 46, 61, 91)
-DEFAULT_SCORE_BOUNDARIES = (0, 5, 7, 9)
+from enum import StrEnum
+
 DEFAULT_EMBEDDING_MODEL = 'sentence-transformers/all-mpnet-base-v2'
-DEFAULT_EMBEDDING_BATCH_SIZE = 128
+DEFAULT_EMBEDDING_BATCH_SIZE = 16
+
+
+class KnownEmbeddingModel(StrEnum):
+    """Pre-defined, calibrated embedding model short aliases (ordered by preference)."""
+
+    MPNET = 'mpnet'
+    BGE_BASE = 'bge-base'
+    MINILM = 'minilm'
+
+
+EMBEDDING_MODEL_ALIASES: dict[KnownEmbeddingModel, str] = {
+    KnownEmbeddingModel.MPNET: 'sentence-transformers/all-mpnet-base-v2',
+    KnownEmbeddingModel.BGE_BASE: 'BAAI/bge-base-en-v1.5',
+    KnownEmbeddingModel.MINILM: 'sentence-transformers/all-MiniLM-L6-v2',
+}
+
+
+def resolve_embedding_model_id(model_name_or_alias: str) -> str:
+    """Resolve a known alias (e.g. 'mpnet', 'bge-base') to its HF repo ID, or pass custom IDs through."""
+    normalized = model_name_or_alias.strip()
+    try:
+        return EMBEDDING_MODEL_ALIASES[KnownEmbeddingModel(normalized.lower())]
+    except ValueError:
+        return normalized
+
 
 EMBEDDING_MODEL_CALIBRATIONS: dict[str, tuple[float, float]] = {
     'sentence-transformers/all-mpnet-base-v2': (0.42, 0.54),
     'sentence-transformers/all-MiniLM-L6-v2': (0.30, 0.375),
     'BAAI/bge-base-en-v1.5': (0.6534, 0.7179),
-    'Qwen/Qwen3-Embedding-0.6B': (0.56, 0.68),
 }
 
 EMBEDDING_MODEL_BATCH_SIZES: dict[str, int] = {
     'sentence-transformers/all-mpnet-base-v2': 8,
     'sentence-transformers/all-MiniLM-L6-v2': 128,
+    'BAAI/bge-base-en-v1.5': 32,
 }
 
 
@@ -33,8 +56,6 @@ def default_embedding_gate(model_identifier: str | None = None) -> tuple[float, 
         return EMBEDDING_MODEL_CALIBRATIONS['sentence-transformers/all-MiniLM-L6-v2']
     if 'bge' in ident_lower:
         return EMBEDDING_MODEL_CALIBRATIONS['BAAI/bge-base-en-v1.5']
-    if 'qwen' in ident_lower:
-        return EMBEDDING_MODEL_CALIBRATIONS['Qwen/Qwen3-Embedding-0.6B']
     return EMBEDDING_MODEL_CALIBRATIONS[DEFAULT_EMBEDDING_MODEL]
 
 
@@ -49,4 +70,6 @@ def default_embedding_batch_size(model_identifier: str | None = None) -> int:
         return EMBEDDING_MODEL_BATCH_SIZES['sentence-transformers/all-mpnet-base-v2']
     if 'minilm' in ident_lower:
         return EMBEDDING_MODEL_BATCH_SIZES['sentence-transformers/all-MiniLM-L6-v2']
+    if 'bge-base' in ident_lower:
+        return EMBEDDING_MODEL_BATCH_SIZES['BAAI/bge-base-en-v1.5']
     return DEFAULT_EMBEDDING_BATCH_SIZE

@@ -13,7 +13,6 @@ from features.tags import TagAssignment
 from features.text_blocks import build_text_blocks
 
 FeatureStageBuilder = Callable[[pl.DataFrame, np.ndarray, FeatureConfig], tuple[FeatureBlock, ...]]
-FeatureStageObserver = Callable[[str, int, int], None]
 
 
 class FeatureStage(msgspec.Struct, frozen=True):
@@ -49,6 +48,7 @@ class FeatureAssemblyPlan(msgspec.Struct, frozen=True):
         tag_assignments: Iterable[TagAssignment] | None,
         synopsis_embedding_matrix: np.ndarray | None,
         categorical_properties: Iterable[CategoricalProperty] | None = None,
+        include_studios: bool = False,
     ) -> 'FeatureAssemblyPlan':
         """Create the production stage order from optional feature inputs."""
         return cls(
@@ -56,6 +56,7 @@ class FeatureAssemblyPlan(msgspec.Struct, frozen=True):
                 tag_assignments=tag_assignments,
                 synopsis_embedding_matrix=synopsis_embedding_matrix,
                 categorical_properties=categorical_properties,
+                include_studios=include_studios,
             )
         )
 
@@ -65,18 +66,25 @@ def default_feature_stages(
     tag_assignments: Iterable[TagAssignment] | None,
     synopsis_embedding_matrix: np.ndarray | None,
     categorical_properties: Iterable[CategoricalProperty] | None = None,
+    include_studios: bool = False,
 ) -> tuple[FeatureStage, ...]:
     """Return the default stages in their stable production order."""
+    props = tuple(categorical_properties) if categorical_properties is not None else None
+    categorical_required = (
+        frozenset(prop.source_column for prop in props if prop.source_column is not None)
+        if props is not None
+        else frozenset({'genres', 'themes', 'studios'} if include_studios else {'genres', 'themes'})
+    )
     return (
         FeatureStage(
             'categorical',
-            frozenset({'anime_type', 'source', 'rating', 'genres', 'themes', 'demographics'}),
+            categorical_required,
             lambda frame, anime_ids, config: build_categorical_blocks(
                 frame,
                 anime_ids,
                 include_studios=config.include_studios,
                 tag_assignments=tag_assignments,
-                properties=categorical_properties,
+                properties=props,
             ),
         ),
         FeatureStage(

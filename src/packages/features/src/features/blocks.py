@@ -5,12 +5,14 @@ from collections.abc import Callable
 import msgspec
 import numpy as np
 from numpy.typing import NDArray
-from scipy.sparse import csr_matrix, hstack
+from scipy.sparse import csr_matrix
 
 AvailabilityPolicy = Callable[['FeatureBlock'], NDArray[np.bool_]]
 
 
 class FeatureBlock(msgspec.Struct, frozen=True):
+    """Row-aligned feature matrix (dense or sparse) with explicit row/dimension availability masks."""
+
     name: str
     kind: str
     values: NDArray[np.floating] | csr_matrix
@@ -40,10 +42,15 @@ class FeatureBlock(msgspec.Struct, frozen=True):
             return self.row_available
         if isinstance(self.values, csr_matrix):
             return np.asarray(self.values.getnnz(axis=1) > 0).ravel()
-        return np.any(np.asarray(self.values) != 0, axis=1)
+        dense = np.asarray(self.values)
+        if self.dimension_available is not None:
+            return np.any(np.isfinite(dense) & (dense != 0), axis=1)
+        return np.all(np.isfinite(dense), axis=1) & np.any(dense != 0, axis=1)
 
 
 class FeatureBundle(msgspec.Struct, frozen=True):
+    """Immutable collection of row-aligned FeatureBlocks for one catalogue snapshot."""
+
     anime_ids: NDArray[np.int64]
     blocks: tuple[FeatureBlock, ...]
 
@@ -61,15 +68,6 @@ class FeatureBundle(msgspec.Struct, frozen=True):
                 raise ValueError(f'feature availability must align with anime IDs: {block.name}')
             if block.dimension_available is not None and block.dimension_available.shape != block.values.shape:
                 raise ValueError(f'feature dimension availability must align with values: {block.name}')
-
-    def matrix(self) -> NDArray[np.float32] | csr_matrix:
-        """Return all blocks as one row-aligned matrix."""
-        matrices = [block.values for block in self.blocks]
-        if any(isinstance(matrix, csr_matrix) for matrix in matrices):
-            sparse_matrices = [matrix if isinstance(matrix, csr_matrix) else csr_matrix(matrix) for matrix in matrices]
-            return csr_matrix(hstack(sparse_matrices, format='csr', dtype=np.float32))
-        dense_matrices = [np.asarray(matrix) for matrix in matrices]
-        return np.concatenate(dense_matrices, axis=1).astype(np.float32, copy=False)
 
     def block(self, name: str) -> FeatureBlock | None:
         """Return one named block without exposing the bundle's storage details."""

@@ -7,9 +7,10 @@ import msgspec
 import numpy as np
 import polars as pl
 
+from anime_catalogue.tag_assignment import TagAssignment, apply_tag_assignments, get_tag_assignment_registry
+from anime_catalogue.taxonomy import EXCLUDED_META_GENRES, safe_parse_genre
 from features.blocks import FeatureBlock
-from features.tag_assignment import get_tag_assignment_registry
-from features.tags import TagAssignment, apply_tag_assignments, similarity_tag_ids
+from features.tags import similarity_tag_ids
 from normalization.encoders import multi_hot, one_hot
 
 
@@ -34,25 +35,10 @@ class CategoricalProperty(msgspec.Struct, frozen=True):
 
 
 def default_categorical_properties(*, include_studios: bool) -> tuple[CategoricalProperty, ...]:
-    """Return the stable production categorical property order."""
+    """Return the active production categorical properties used by similarity indexing."""
     properties = [
-        *(
-            CategoricalProperty(column, CategoricalEncoding.ONE_HOT, source_column=column)
-            for column in (
-                'anime_type',
-                'source',
-                'rating',
-                'origin_language',
-                'demographics',
-            )
-        ),
-        *(
-            CategoricalProperty(column, CategoricalEncoding.MULTI_HOT, source_column=column)
-            for column in (
-                'genres',
-                'themes',
-            )
-        ),
+        CategoricalProperty('genres', CategoricalEncoding.MULTI_HOT, source_column='genres'),
+        CategoricalProperty('themes', CategoricalEncoding.MULTI_HOT, source_column='themes'),
         CategoricalProperty('tags', CategoricalEncoding.MULTI_HOT, manual_tags=True),
     ]
     if include_studios:
@@ -101,6 +87,11 @@ def build_categorical_blocks(
             )
             assigned_tags = apply_tag_assignments(anime_ids, active_assignments)
             raw_values = [similarity_tag_ids(assigned_tags.get(int(anime_id), ())) for anime_id in anime_ids]
+        elif property_spec.name == 'genres':
+            raw_values = [
+                tuple(label for label in row if safe_parse_genre(label) not in EXCLUDED_META_GENRES)
+                for row in _label_values(frame, property_spec)
+            ]
         else:
             raw_values = _label_values(frame, property_spec)
         values, names = multi_hot(raw_values)
