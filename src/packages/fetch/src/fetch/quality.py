@@ -22,7 +22,7 @@ class CatalogueAcceptancePolicy(msgspec.Struct, frozen=True):
     allowed_ratings: frozenset[str] | None = None
     require_approved: bool = True
     require_synopsis: bool = True
-    reject_promotional_ona: bool = True
+    reject_promotional_ona: bool = False
     excluded_genre_ids: frozenset[int] = _EXCLUDED_GENRE_IDS
 
 
@@ -66,7 +66,10 @@ def _rejection_reasons(entry: TenraiAnimeEntry, policy: CatalogueAcceptancePolic
         reasons.append('missing_synopsis')
     if policy.allowed_ratings is not None and (entry.rating or '').lower() not in policy.allowed_ratings:
         reasons.append('rating_not_allowed')
-    if {genre.mal_id for genre in entry.genres or ()} & policy.excluded_genre_ids:
+    entry_genre_ids = {genre.mal_id for genre in entry.genres or ()} | {
+        genre.mal_id for genre in entry.explicit_genres or ()
+    }
+    if entry_genre_ids & policy.excluded_genre_ids:
         reasons.append('excluded_genre')
     if policy.reject_promotional_ona and entry_type is MediaType.ONA and _is_promotional(entry):
         reasons.append('ona_non_substantive')
@@ -74,5 +77,5 @@ def _rejection_reasons(entry: TenraiAnimeEntry, policy: CatalogueAcceptancePolic
 
 
 def _is_promotional(entry: TenraiAnimeEntry) -> bool:
-    searchable = ' '.join((entry.title, entry.title_english or '', entry.synopsis or ''))
+    searchable = ' '.join((entry.title, entry.title_english or ''))
     return bool(_PROMOTIONAL_MARKERS.search(searchable))
