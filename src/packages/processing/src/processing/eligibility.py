@@ -10,6 +10,7 @@ import msgspec
 from config import derive_payload_identity
 from fetch.contracts import TenraiAnimeEntry
 from fetch.types import AiringStatus, MediaType, normalize_airing_status, normalize_media_type
+from normalization.ratings import RatingClass, normalize_rating
 from processing.canonicalize import duration_to_minutes
 from processing.constants import (
     DEFAULT_ALLOWED_TYPES,
@@ -19,7 +20,7 @@ from processing.constants import (
     DEFAULT_MIN_MOVIE_DURATION_MINUTES,
     PLACEHOLDER_IMAGE_URL,
 )
-from processing.excluded_ids import EXCLUDED_IDS
+from processing.excluded_ids import get_excluded_ids
 
 
 class EligibilityPolicy(msgspec.Struct, frozen=True):
@@ -34,6 +35,12 @@ class EligibilityPolicy(msgspec.Struct, frozen=True):
     min_movie_duration_minutes: int = DEFAULT_MIN_MOVIE_DURATION_MINUTES
     bypass_catalogue_filters: bool = False
     require_semantic_evidence: bool = True
+
+    def __post_init__(self) -> None:
+        if self.min_duration_minutes < 0:
+            raise ValueError('min_duration_minutes must not be negative')
+        if self.min_movie_duration_minutes < 1:
+            raise ValueError('min_movie_duration_minutes must be positive')
 
 
 class ExclusionReason(StrEnum):
@@ -111,7 +118,7 @@ _PROMOTIONAL_CONTEXT = re.compile(
 
 def non_recommendable_reason(entry: TenraiAnimeEntry) -> ExclusionReason | None:
     """Classify clearly non-substantive entries without rejecting ambiguous titles alone."""
-    if entry.mal_id in EXCLUDED_IDS:
+    if entry.mal_id in get_excluded_ids():
         return ExclusionReason.CURATED_EXCLUSION
     title = f'{entry.title} {entry.title_english or ""}'
     for marker, reason in _HIGH_CONFIDENCE_CONTENT:
@@ -202,14 +209,20 @@ def _catalogue_filter_reasons(
     reasons: list[ExclusionReason] = []
     media_type = normalize_media_type(entry.type)
     duration_minutes = duration_to_minutes(entry.duration)
-    if duration_minutes is not None and duration_minutes < policy.min_duration_minutes:
+    is_per_episode = bool(entry.duration and 'per ep' in entry.duration.casefold())
+    if duration_minutes is None or (is_per_episode and entry.episodes is None):
+        effective_duration = None
+    else:
+        episodes = entry.episodes if entry.episodes is not None and entry.episodes > 1 else 1
+        effective_duration = duration_minutes * episodes
+    if effective_duration is not None and effective_duration < policy.min_duration_minutes:
         reasons.append(ExclusionReason.SHORT_DURATION)
     if media_type is MediaType.MOVIE and _is_short_movie(entry, policy):
         reasons.append(ExclusionReason.SHORT_MOVIE)
     if media_type not in policy.allowed_types:
         reasons.append(ExclusionReason.TYPE_NOT_ALLOWED)
-    genre_ids = {genre.mal_id for genre in entry.genres or ()}
-    if genre_ids & policy.excluded_genre_ids:
+    genre_ids = {genre.mal_id for genre in (*(entry.genres or ()), *(entry.explicit_genres or ()))}
+    if (genre_ids & policy.excluded_genre_ids) or normalize_rating(entry.rating) is RatingClass.R_X:
         reasons.append(ExclusionReason.EXCLUDED_GENRE)
     if policy.require_semantic_evidence and not has_recommendation_evidence(entry, tagged_anime_ids):
         reasons.append(ExclusionReason.MISSING_SEMANTIC_EVIDENCE)

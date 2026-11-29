@@ -34,7 +34,7 @@ def process_snapshot(
     active_theme_additions = theme_additions or {}
     active_theme_removals = theme_removals or {}
     entries = read_json(snapshot_path, list[TenraiAnimeEntry])
-    log.info('Loaded {} entries from the catalogue snapshot.', len(entries))
+    log.info('Loaded {:,} entries from the catalogue snapshot.', len(entries))
     with timed_event(
         log,
         event_name='stage.completed',
@@ -69,5 +69,5 @@ def process_snapshot(
             curation_identity=curation_identity,
         ),
     )
-    log.info('Canonicalization completed with {} accepted records.', len(result.records))
+    log.info('Canonicalization completed with {:,} accepted records.', len(result.records))
     return result

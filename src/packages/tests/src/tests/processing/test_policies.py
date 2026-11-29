@@ -1,5 +1,6 @@
 from anime_catalogue.taxonomy import Theme
 from fetch.contracts import TenraiAnimeEntry
+from normalization.ratings import display_rating
 from processing.build import build_canonical
 from processing.eligibility import (
     EligibilityPolicy,
@@ -7,8 +8,7 @@ from processing.eligibility import (
     filter_entries,
     filter_non_recommendable_content,
 )
-from processing.excluded_ids import EXCLUDED_IDS
-from processing.ratings import display_rating
+from processing.excluded_ids import get_excluded_ids
 from recommender.rating_policy import RatingPolicy
 
 
@@ -72,7 +72,7 @@ def test_filter_audit_is_deterministic_and_reports_each_rule() -> None:
 
 
 def test_filter_non_recommendable_content_rejects_curated_exclusions() -> None:
-    sample_id = next(iter(EXCLUDED_IDS))
+    sample_id = next(iter(get_excluded_ids()))
     entries = [
         TenraiAnimeEntry(mal_id=sample_id, title='Excluded Sample', type='TV'),
         TenraiAnimeEntry(mal_id=9999999, title='Valid Narrative', type='TV'),

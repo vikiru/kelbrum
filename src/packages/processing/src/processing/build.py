@@ -1,16 +1,16 @@
 """Pure deterministic snapshot-to-canonical transformation."""
 
-from collections.abc import Collection
+from collections import deque
+from collections.abc import Collection, Mapping
 from typing import Annotated
 
 import msgspec
 import polars as pl
 
-from features.origin_language import infer_origin_language
-from features.origin_language_overrides import get_manual_origin_languages
-from features.tag_assignment import get_tag_assignment_registry
-from features.tags import apply_tag_assignments
+from anime_catalogue.tag_assignment import apply_tag_assignments, get_tag_assignment_registry
 from fetch.contracts import Taxonomy, TenraiAnimeEntry
+from normalization.metadata import MetadataState
+from normalization.ratings import normalize_rating
 from processing.canonicalize import canonicalize, duration_to_minutes
 from processing.contracts import CanonicalAnime
 from processing.eligibility import (
@@ -21,7 +21,9 @@ from processing.eligibility import (
 )
 from processing.labels import normalize_label
 from processing.ona import cleanup_ona
-from processing.ratings import normalize_rating
+from processing.origin_language import infer_origin_language
+from processing.origin_language_overrides import get_manual_origin_languages
+from processing.synopsis import feature_synopsis
 
 
 class ProcessingResult(msgspec.Struct, frozen=True):
@@ -154,6 +156,52 @@ def _encode_optional_json(value: object | None) -> str | None:
     return None if value is None else _encode_json(value)
 
 
+_PARENT_STORY_RELATIONS = frozenset({'Prequel', 'Parent Story', 'Full Story'})
+_SUBSTANTIVE_SYNOPSIS_MIN_CHARS = 90
+_MAX_PARENT_SYNOPSIS_HOPS = 5
+
+
+def _resolve_parent_synopses(unique: Mapping[int, TenraiAnimeEntry]) -> dict[int, str]:
+    """Walk up to 5 prequel/parent-story hops to find substantive synopses for stub entries."""
+    cleaned_by_id: dict[int, str] = {}
+    for anime_id, entry in unique.items():
+        cleaned = feature_synopsis(entry.synopsis)
+        if cleaned:
+            cleaned_by_id[anime_id] = cleaned
+
+    parent_synopsis_by_id: dict[int, str] = {}
+    for anime_id, entry in unique.items():
+        if len(cleaned_by_id.get(anime_id, '')) >= _SUBSTANTIVE_SYNOPSIS_MIN_CHARS:
+            continue
+        visited = {anime_id}
+        queue: deque[tuple[TenraiAnimeEntry, int]] = deque([(entry, 0)])
+        while queue:
+            current_entry, depth = queue.popleft()
+            if depth >= _MAX_PARENT_SYNOPSIS_HOPS:
+                continue
+            for relation in getattr(current_entry, 'relations', ()) or ():
+                if (getattr(relation, 'relation', None) or '').strip().title() not in _PARENT_STORY_RELATIONS:
+                    continue
+                for target in getattr(relation, 'entry', ()) or ():
+                    if (getattr(target, 'type', None) or '').strip().casefold() != 'anime':
+                        continue
+                    target_id = getattr(target, 'mal_id', None)
+                    if not target_id or target_id in visited or target_id not in unique:
+                        continue
+                    visited.add(target_id)
+                    if len(cleaned_by_id.get(target_id, '')) >= _SUBSTANTIVE_SYNOPSIS_MIN_CHARS:
+                        raw_parent = unique[target_id].synopsis
+                        if raw_parent:
+                            parent_synopsis_by_id[anime_id] = raw_parent
+                            break
+                    queue.append((unique[target_id], depth + 1))
+                if anime_id in parent_synopsis_by_id:
+                    break
+            if anime_id in parent_synopsis_by_id:
+                break
+    return parent_synopsis_by_id
+
+
 def build_canonical(
     entries: list[TenraiAnimeEntry],
     policy: EligibilityPolicy | None = None,
@@ -219,23 +267,8 @@ def build_canonical(
             continue
         unique[entry.mal_id] = entry
 
-    synopses_by_id = {anime_id: entry.synopsis for anime_id, entry in unique.items() if entry.synopsis}
-    parent_synopsis_by_id: dict[int, str] = {}
-    for anime_id, entry in unique.items():
-        if entry.synopsis and len(entry.synopsis.strip()) >= 90:
-            continue
-        for relation in getattr(entry, 'relations', ()) or ():
-            relation_name = getattr(relation, 'relation', '').strip().title()
-            if relation_name in ('Prequel', 'Parent Story', 'Full Story'):
-                for target in getattr(relation, 'entry', ()) or ():
-                    target_id = getattr(target, 'mal_id', None)
-                    if target_id and target_id in synopses_by_id:
-                        parent_synopsis = synopses_by_id[target_id]
-                        if parent_synopsis and len(parent_synopsis.strip()) >= 90:
-                            parent_synopsis_by_id[anime_id] = parent_synopsis
-                            break
-            if anime_id in parent_synopsis_by_id:
-                break
+    all_entries_by_id = {entry.mal_id: entry for entry in prepared_entries}
+    parent_synopsis_by_id = _resolve_parent_synopses(all_entries_by_id)
 
     ordered_ids = sorted(unique)
     tags_by_id = apply_tag_assignments(ordered_ids, get_tag_assignment_registry().assignments)
@@ -244,6 +277,7 @@ def build_canonical(
         msgspec.structs.replace(
             canonicalize(unique[anime_id], parent_synopsis_fallback=parent_synopsis_by_id.get(anime_id)),
             manual_tags=tags_by_id.get(anime_id, ()),
+            tags_state=MetadataState.OBSERVED if tags_by_id.get(anime_id) else MetadataState.OBSERVED_ABSENT,
             origin_language=(
                 lang.value
                 if (lang := infer_origin_language(unique[anime_id], manual_origin_languages).language) is not None
@@ -259,6 +293,8 @@ def _apply_theme_corrections(
     entry: TenraiAnimeEntry, additions: tuple[str, ...], removals: tuple[str, ...]
 ) -> TenraiAnimeEntry:
     """Apply curated theme additions and removals without mutating source data."""
+    if not additions and not removals:
+        return entry
     normalized_removals = {normalize_label(theme) for theme in removals}
     source_themes = entry.themes or ()
     existing_themes = [theme for theme in source_themes if normalize_label(theme.name) not in normalized_removals]
@@ -272,6 +308,8 @@ def _apply_theme_corrections(
 
 def _apply_genre_corrections(entry: TenraiAnimeEntry, additions: tuple[str, ...]) -> TenraiAnimeEntry:
     """Add reviewed genres without mutating the source entry."""
+    if not additions:
+        return entry
     existing_genres = list(entry.genres or ())
     existing = {normalize_label(genre.name) for genre in existing_genres}
     additions_to_apply = (

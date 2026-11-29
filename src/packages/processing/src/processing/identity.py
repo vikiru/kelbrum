@@ -2,17 +2,17 @@
 
 from collections.abc import Collection, Mapping, Sequence
 
+from anime_catalogue.tag_assignment import tag_assignment_registry_identity
 from config import derive_payload_identity, derive_stage_identity
-from features.origin_language_overrides import (
+from processing.constants import PROCESSING_AUDIT_SCHEMA_VERSION
+from processing.eligibility import EligibilityPolicy
+from processing.excluded_ids import get_excluded_ids
+from processing.metadata_corrections import theme_correction_registry_identity
+from processing.origin_language_overrides import (
     ORIGIN_LANGUAGE_OVERRIDES_VERSION,
     get_manual_origin_languages,
     manual_origin_language_csv_hash,
 )
-from features.tag_assignment import tag_assignment_registry_identity
-from processing.constants import PROCESSING_AUDIT_SCHEMA_VERSION
-from processing.eligibility import EligibilityPolicy
-from processing.excluded_ids import EXCLUDED_IDS
-from processing.metadata_corrections import theme_correction_registry_identity
 
 PROCESSING_PRODUCER_IDENTITY = 'processing.build_canonical'
 
@@ -51,18 +51,15 @@ def processing_artifact_identity(
                         ),
                         'theme_corrections_identity': theme_correction_registry_identity(),
                         'tag_assignments': tag_assignment_registry_identity(),
-                        'origin_languages': (
-                            ORIGIN_LANGUAGE_OVERRIDES_VERSION,
-                            sorted(
-                                (anime_id, language.value)
-                                for anime_id, language in get_manual_origin_languages().items()
-                            ),
-                            manual_origin_language_csv_hash(),
-                        ),
                         'tagged_anime_ids': sorted(tagged_anime_ids),
                     }
                 ),
-                'excluded_ids': sorted(EXCLUDED_IDS),
+                'origin_languages': (
+                    ORIGIN_LANGUAGE_OVERRIDES_VERSION,
+                    sorted((anime_id, language.value) for anime_id, language in get_manual_origin_languages().items()),
+                    manual_origin_language_csv_hash(),
+                ),
+                'excluded_ids': sorted(get_excluded_ids()),
             }
         ),
         producer_identity=PROCESSING_PRODUCER_IDENTITY,

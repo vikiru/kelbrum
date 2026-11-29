@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import TypeVar, cast
 
 import msgspec
+import polars as pl
 
 from anime_catalogue import order_catalogue_frame
 from fetch.contracts import AnimeRelation, ExternalLink, Images, NamedResource, Taxonomy, Trailer
@@ -17,10 +18,17 @@ from storage.tabular import read_parquet, write_parquet
 Decoded = TypeVar('Decoded')
 
 
+def load_canonical_parquet_with_frame(path: Path) -> tuple[tuple[CanonicalAnime, ...], pl.DataFrame]:
+    """Load canonical records alongside the ordered Parquet DataFrame in a single read."""
+    frame = order_catalogue_frame(read_parquet(path))
+    records = tuple(_canonical_from_row(row) for row in frame.iter_rows(named=True))
+    return records, frame
+
+
 def load_canonical_parquet(path: Path) -> tuple[CanonicalAnime, ...]:
     """Load the compact canonical handoff without reparsing enriched JSON."""
-    frame = order_catalogue_frame(read_parquet(path))
-    return tuple(_canonical_from_row(row) for row in frame.iter_rows(named=True))
+    records, _frame = load_canonical_parquet_with_frame(path)
+    return records
 
 
 def write_canonical_parquet(result: ProcessingResult, destination: Path) -> int:

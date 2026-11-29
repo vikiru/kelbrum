@@ -1,6 +1,7 @@
 """Convert accepted Tenrai entries into canonical records and Parquet."""
 
 import re
+from functools import lru_cache
 
 import msgspec
 
@@ -23,12 +24,15 @@ def clean_synopsis(value: str | None) -> str | None:
     """Normalize synopsis text and remove trailing attribution boilerplate."""
     if not value:
         return None
-    cleaned = ' '.join(value.split())
+    cleaned = feature_synopsis(value)
+    if not cleaned:
+        return None
     cleaned = _SYNOPSIS_ATTRIBUTION.sub('', cleaned).strip()
     cleaned = _SYNOPSIS_SOURCE.sub('', cleaned).strip()
-    return feature_synopsis(cleaned) if cleaned else None
+    return cleaned or None
 
 
+@lru_cache(maxsize=512)
 def duration_to_minutes(value: str | None) -> int | None:
     """Convert Tenrai duration text to whole minutes, flooring any seconds."""
     if not value or value.strip().lower() in {'unknown', 'n/a', 'not available'}:
@@ -52,18 +56,15 @@ def canonicalize(
 ) -> CanonicalAnime:
     """Apply deterministic whitespace and missing-value cleaning with parent synopsis fallback for stubs."""
     synopsis = clean_synopsis(entry.synopsis)
-    feat_synopsis = feature_synopsis(synopsis)
+    feat_synopsis = synopsis
 
-    # Short Sequel/Franchise Stub Enrichment:
-    # If the feature synopsis is very short (< 90 chars) and a substantive parent/prequel synopsis exists,
-    # append the parent series narrative premise to synopsis_features so text and embedding models receive
-    # complete semantic tokens. The user-facing display synopsis remains clean and unmutated.
+    # Enrich short sequel stubs (< 90 chars) with parent premise for text/embedding models
+    # while keeping user-facing display synopsis unmutated.
     if parent_synopsis_fallback and (feat_synopsis is None or len(feat_synopsis) < 90):
-        cleaned_parent = clean_synopsis(parent_synopsis_fallback)
-        feat_parent = feature_synopsis(cleaned_parent)
+        feat_parent = feature_synopsis(parent_synopsis_fallback)
         if feat_parent and len(feat_parent) >= 90:
             prefix = feat_synopsis + ' ' if feat_synopsis else ''
-            feat_synopsis = f'{prefix}[Series Premise: {feat_parent}]'
+            feat_synopsis = f'{prefix}{feat_parent}'
 
     return CanonicalAnime(
         mal_id=entry.mal_id,
