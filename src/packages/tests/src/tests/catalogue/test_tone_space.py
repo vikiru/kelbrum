@@ -1,64 +1,52 @@
-"""Tests for continuous tonal coordinate and smooth distance penalties."""
-
-import pytest
+"""Tests for 5-axis masked continuous tonal space."""
 
 from anime_catalogue.tags import Tag
 from anime_catalogue.taxonomy import Genre, Theme
 from anime_catalogue.tone_space import (
-    FATAL_TONAL_DISTANCE_THRESHOLD,
-    compute_tonal_coordinate,
-    compute_tonal_scoring_multiplier,
+    compute_tonal_vector,
     is_fatal_tonal_contradiction,
 )
 
 
-def test_pure_dark_anchor_computes_deep_negative_coordinate() -> None:
-    # Texhnolyze / Higurashi archetype
-    tokens = {Genre.HORROR, Theme.GORE, Tag.BLEAK, Tag.BODY_HORROR}
-    coord = compute_tonal_coordinate(tokens)
-    assert coord <= -0.80
+def test_dark_and_cozy_sit_on_opposite_poles_of_darkness_axis() -> None:
+    dark = compute_tonal_vector((Tag.DARK, Tag.BLEAK, Genre.HORROR))
+    cozy = compute_tonal_vector((Theme.IYASHIKEI, Tag.HEARTWARMING, Tag.SLOW_LIFE))
+    assert dark.darkness is not None
+    assert dark.darkness > 0.7
+    assert cozy.darkness is not None
+    assert cozy.darkness < -0.7
+    assert is_fatal_tonal_contradiction(dark, cozy) is True
 
 
-def test_pure_gag_comedy_computes_high_positive_coordinate() -> None:
-    # Nichijou / Pop Team Epic archetype
-    tokens = {Genre.COMEDY, Theme.GAG_HUMOR, Tag.ABSURDIST}
-    coord = compute_tonal_coordinate(tokens)
-    assert coord >= +0.70
+def test_orthogonal_unmentioned_axes_do_not_penalize() -> None:
+    dark = compute_tonal_vector((Tag.DARK,))
+    surreal = compute_tonal_vector((Genre.AVANT_GARDE,))
+    assert is_fatal_tonal_contradiction(dark, surreal) is False
 
 
-def test_multi_tonal_title_self_balances() -> None:
-    # Steins;Gate archetype: Suspense + Drama + Comedy banter
-    tokens = {Genre.SUSPENSE, Genre.DRAMA, Theme.PSYCHOLOGICAL, Genre.COMEDY}
-    coord = compute_tonal_coordinate(tokens)
-    # Balanced negative-leaning drama/suspense
-    assert -0.60 <= coord <= -0.20
+def test_iyashikei_and_gag_humor_are_orthogonal_not_conflated() -> None:
+    iyashikei = compute_tonal_vector((Theme.IYASHIKEI, Tag.SLOW_LIFE))
+    gag = compute_tonal_vector((Theme.GAG_HUMOR, Theme.PARODY))
+    assert iyashikei.darkness is not None
+    assert iyashikei.seriousness is None
+    assert gag.seriousness is not None
+    assert gag.darkness is None
+    assert is_fatal_tonal_contradiction(iyashikei, gag) is False
 
 
-def test_fatal_tonal_distance_detection() -> None:
-    dark_coord = -0.85
-    gag_coord = +0.80
-    assert abs(dark_coord - gag_coord) > FATAL_TONAL_DISTANCE_THRESHOLD
-    assert is_fatal_tonal_contradiction(dark_coord, gag_coord) is True
-
-    # Steins;Gate (-0.35) vs standard Drama (-0.35)
-    assert is_fatal_tonal_contradiction(-0.35, -0.35) is False
-    # Steins;Gate (-0.35) vs light comedy (+0.50) -> delta = 0.85 < 1.35
-    assert is_fatal_tonal_contradiction(-0.35, +0.50) is False
+def test_cross_enum_tokens_do_not_collide_in_tone_space() -> None:
+    assert compute_tonal_vector((Genre.SLICE_OF_LIFE,)).stakes is not None
+    assert compute_tonal_vector((Genre.SLICE_OF_LIFE,)).stakes == -0.75
 
 
-def test_smooth_scoring_multiplier_decays_exponentially() -> None:
-    # Identical tone
-    assert compute_tonal_scoring_multiplier(-0.4, -0.4) == pytest.approx(1.0)
+def test_melancholy_opposition_is_not_fatal_and_gore_vs_cgdct_has_darkness_polarity() -> None:
+    tragedy = compute_tonal_vector((Tag.TRAGEDY, Tag.GRIEF))
+    heartwarming = compute_tonal_vector((Tag.HEARTWARMING,))
+    assert not is_fatal_tonal_contradiction(tragedy, heartwarming)
 
-    # Moderate distance
-    mult_mod = compute_tonal_scoring_multiplier(-0.4, 0.0)
-    assert 0.70 <= mult_mod <= 0.80
-
-    # Large distance
-    mult_large = compute_tonal_scoring_multiplier(-0.8, +0.4)
-    assert mult_large < 0.10
-
-
-def test_cross_enum_tokens_do_not_collide_in_tone_lookup() -> None:
-    assert compute_tonal_coordinate((Genre.SLICE_OF_LIFE,)) > 0.0
-    assert compute_tonal_coordinate((Theme.SLICE_OF_LIFE,)) == 0.0
+    gore = compute_tonal_vector((Theme.GORE,))
+    cgdct = compute_tonal_vector((Genre.SLICE_OF_LIFE, Theme.CGDCT))
+    assert gore.darkness is not None
+    assert gore.darkness > 0.0
+    assert cgdct.darkness is not None
+    assert cgdct.darkness < 0.0
