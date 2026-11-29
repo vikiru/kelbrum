@@ -9,8 +9,16 @@ from fetch.contracts import TenraiAnimeEntry
 from fetch.types import MediaType, normalize_media_type
 from processing.canonicalize import duration_to_minutes
 
-_PROMOTIONAL_TITLE = re.compile(
-    r'\b(?:pv|trailer|teaser|promotional|promo|commercial|cm|recap|digest|summary|preview|prologue|specials?|extra|install)\b|\bepisode\s+0\b',
+_PROMOTIONAL_TITLE_EXACT = re.compile(
+    r'\b(?:pv|trailer|teaser|promotional|promo|commercial|cm|recap|digest|install)\b|\bepisode\s+0\b',
+    re.IGNORECASE,
+)
+_PROMOTIONAL_TITLE_CONTEXTUAL = re.compile(
+    r'\b(?:summary|preview|prologue|specials?|extra)\b',
+    re.IGNORECASE,
+)
+_PROMOTIONAL_CONTEXT = re.compile(
+    r'\b(?:promotional|promo|pv|trailer|teaser|commercial|cm|recap|digest|summary|preview|advertisement|bundled|collaboration|tie-in|music\s+video)\b',
     re.IGNORECASE,
 )
 
@@ -49,7 +57,10 @@ def cleanup_ona(
         is_too_short = _is_short_form(entry, duration_minutes, min_duration_minutes)
         has_metadata = bool(entry.synopsis or entry.genres or entry.themes or entry.mal_id in tagged_anime_ids)
         missing_metadata = not has_metadata
-        is_promotional = bool(_PROMOTIONAL_TITLE.search(title))
+        is_promotional = bool(_PROMOTIONAL_TITLE_EXACT.search(title)) or (
+            bool(_PROMOTIONAL_TITLE_CONTEXTUAL.search(title))
+            and bool(_PROMOTIONAL_CONTEXT.search(entry.synopsis or ''))
+        )
         if is_promotional or is_too_short or missing_metadata:
             removed_ids.append(entry.mal_id)
             if missing_metadata:
