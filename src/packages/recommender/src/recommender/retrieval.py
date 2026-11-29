@@ -17,9 +17,11 @@ from recommender.union import (
     PATH_GROUPS,
     RETRIEVAL_PATH_ORDER,
     RETRIEVAL_REDUCER_POLICY,
+    SEMANTIC_EVIDENCE_PATHS,
     GroupSelection,
     RetrievalDiagnostics,
     RetrievalGroupBudget,
+    RetrievalPath,
     reduce_path_results,
     validate_retrieval_paths,
 )
@@ -28,7 +30,6 @@ from recommender.weighted_v2 import WeightedV2Index
 PathScores = tuple[tuple[int, float], ...]
 PathResults = tuple[tuple[str, PathScores], ...]
 ResultT = TypeVar('ResultT')
-SEMANTIC_PATHS = frozenset({'bm25', 'char_3_5g_tfidf', 'lsa', 'embedding'})
 
 
 def _rank_weighted(
@@ -117,7 +118,7 @@ class RetrievalEngine:
         self._path_limits = dict(DEFAULT_PATH_LIMITS if path_limits is None else path_limits)
         self._enabled_paths = validate_retrieval_paths(enabled_paths)
         self._relationship_index = relationship_index
-        self._enabled_synopsis_paths = tuple(path for path in self._enabled_paths if path in SEMANTIC_PATHS)
+        self._enabled_synopsis_paths = tuple(path for path in self._enabled_paths if path in SEMANTIC_EVIDENCE_PATHS)
         self._last_diagnostics = RetrievalDiagnostics(0, 0, 0, {})
 
     @property
@@ -184,12 +185,12 @@ class RetrievalEngine:
         embedding_cosines: NDArray[np.float32] | None = None
         if (
             isinstance(self._synopsis, SynopsisPathIndex)
-            and 'embedding' in self._synopsis.fitted_paths
-            and 'embedding' in self._enabled_synopsis_paths
+            and RetrievalPath.EMBEDDING in self._synopsis.fitted_paths
+            and RetrievalPath.EMBEDDING in self._enabled_synopsis_paths
         ):
             score_buffer_bytes = len(source_indices) * self._synopsis.anime_ids.size * np.dtype(np.float32).itemsize
             if score_buffer_bytes <= MAX_FULL_MATRIX_SCORE_BYTES:
-                embedding_cosines = self._synopsis.dense_similarity_block('embedding', source_indices)
+                embedding_cosines = self._synopsis.dense_similarity_block(RetrievalPath.EMBEDDING, source_indices)
         streamed = {
             name: self._measure_path_timing(
                 name,
@@ -199,7 +200,7 @@ class RetrievalEngine:
                     source_indices,
                     excluded_ids_by_source,
                     excluded_row_masks_by_source=excluded_row_masks_by_source,
-                    precomputed_scores=embedding_cosines if name == 'embedding' else None,
+                    precomputed_scores=embedding_cosines if name == RetrievalPath.EMBEDDING else None,
                 ),
             )
             for name in self._enabled_synopsis_paths
@@ -210,12 +211,12 @@ class RetrievalEngine:
         else:
             weighted_index = self._weighted
             weighted = self._measure_path_timing(
-                'weighted-v2',
+                RetrievalPath.WEIGHTED_V2,
                 path_timings_ms,
                 lambda: _rank_weighted(
                     weighted_index,
                     source_indices,
-                    self._effective_limit('weighted-v2'),
+                    self._effective_limit(RetrievalPath.WEIGHTED_V2),
                     self._retrieval_batch_size,
                     excluded_ids_by_source,
                     excluded_row_masks_by_source=excluded_row_masks_by_source,
@@ -427,11 +428,11 @@ class RetrievalEngine:
     ) -> list[tuple[str, PathScores]]:
         """Collect one source row's results in the canonical path order."""
         results: list[tuple[str, PathScores]] = []
-        if 'weighted-v2' in self._enabled_paths and self._weighted is not None:
-            results.append(('weighted-v2', weighted[row_number]))
+        if RetrievalPath.WEIGHTED_V2 in self._enabled_paths and self._weighted is not None:
+            results.append((RetrievalPath.WEIGHTED_V2.value, weighted[row_number]))
         results.extend(
-            (name, categorical[name][row_number])
-            for name in ('genres', 'themes', 'tags')
+            (name.value, categorical[name][row_number])
+            for name in (RetrievalPath.GENRES, RetrievalPath.THEMES, RetrievalPath.TAGS)
             if name in self._enabled_paths and name in categorical
         )
         results.extend((name, streamed[name][row_number]) for name in self._enabled_synopsis_paths)

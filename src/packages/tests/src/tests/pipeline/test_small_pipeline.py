@@ -14,6 +14,8 @@ from pipeline.relationship_cache import CachedRelationshipGraph
 from pipeline.run import _processed_cache_matches, run_catalogue_pipeline
 from processing.eligibility import EligibilityPolicy
 from recommender.contracts import RecommendationConfig
+from recommender.synopsis_path import SynopsisPathIndex
+from recommender.union import RetrievalPath
 from storage.json_io import read_json, write_json
 from storage.msgpack_io import read_msgpack
 
@@ -119,6 +121,11 @@ def test_small_pipeline_runs_from_fake_client_to_temporary_export(tmp_path: Path
     )
     run = run_catalogue_pipeline(request)
 
+    assert run.features.block('synopsis-bm25') is None
+    synopsis_index = run.recommender._retrieval.synopsis
+    assert isinstance(synopsis_index, SynopsisPathIndex)
+    assert RetrievalPath.BM25 in synopsis_index.fitted_paths
+    assert RetrievalPath.BM25 not in run.recommender._retrieval._enabled_paths
     assert run.manifest.anime_count == 2
     assert tuple(run.features.anime_ids.tolist()) == (1, 2)
     assert (output_dir / 'canonical.parquet').is_file()

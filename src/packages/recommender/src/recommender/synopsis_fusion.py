@@ -6,6 +6,8 @@ from typing import Final
 
 import numpy as np
 
+from recommender.union import RetrievalPath
+
 EMBEDDING_GATE_LOW = 0.42
 EMBEDDING_GATE_HIGH = 0.54
 SIGMOID_GATE_SLOPE = 12.0
@@ -13,10 +15,11 @@ SIGMOID_GATE_CENTER = 0.45
 SYNOPSIS_FUSION_EPSILON = 0.02
 GEOMETRIC_FUSION_WEIGHT = 0.0
 ARITHMETIC_FUSION_WEIGHT = 1.0
-DEFAULT_SYNOPSIS_SCORING_PATHS = ('bm25', 'embedding')
+SYNOPSIS_SCORING_PATHS = (RetrievalPath.BM25.value, RetrievalPath.LSA.value, RetrievalPath.EMBEDDING.value)
+DEFAULT_SYNOPSIS_SCORING_PATHS = (RetrievalPath.BM25.value, RetrievalPath.EMBEDDING.value)
 DEFAULT_SYNOPSIS_PATH_WEIGHTS: Final[Mapping[str, float]] = {
-    'embedding': 0.95,
-    'bm25': 0.05,
+    RetrievalPath.EMBEDDING: 0.95,
+    RetrievalPath.BM25: 0.05,
 }
 BM25_SCALE_FACTOR: Final[float] = 2.0
 
@@ -71,10 +74,10 @@ def fuse_synopsis_scores(
 ) -> float:
     """Fuse active synopsis similarities using configured arithmetic and smoothed geometric weights."""
     scaled_bm25 = min(1.0, max(0.0, bm25 if isfinite(bm25) else 0.0) * bm25_scale_factor)
-    values = {
-        'bm25': scaled_bm25,
-        'lsa': max(0.0, lsa if isfinite(lsa) else 0.0),
-        'embedding': max(0.0, embedding if isfinite(embedding) else 0.0),
+    values: dict[str, float] = {
+        RetrievalPath.BM25: scaled_bm25,
+        RetrievalPath.LSA: max(0.0, lsa if isfinite(lsa) else 0.0),
+        RetrievalPath.EMBEDDING: max(0.0, embedding if isfinite(embedding) else 0.0),
     }
     selected_paths = [path for path in active_paths if path in values]
     if not selected_paths or not any(values[path] > 0.0 for path in selected_paths):
@@ -111,7 +114,11 @@ def fuse_synopsis_vectors(
     bm25_scale_factor: float = BM25_SCALE_FACTOR,
 ) -> np.ndarray:
     """Vectorized synopsis fusion using configured arithmetic and smoothed geometric weights."""
-    raw_arrays = {'bm25': bm25, 'lsa': lsa, 'embedding': embedding}
+    raw_arrays: dict[str, np.ndarray] = {
+        RetrievalPath.BM25: bm25,
+        RetrievalPath.LSA: lsa,
+        RetrievalPath.EMBEDDING: embedding,
+    }
     selected_paths = [path for path in active_paths if path in raw_arrays]
     if not selected_paths:
         return np.zeros_like(bm25, dtype=np.float64)
@@ -125,7 +132,7 @@ def fuse_synopsis_vectors(
     values: dict[str, np.ndarray] = {}
     for path in selected_paths:
         cleaned = np.maximum(0.0, np.nan_to_num(raw_arrays[path], nan=0.0, posinf=0.0, neginf=0.0))
-        if path == 'bm25':
+        if path == RetrievalPath.BM25:
             cleaned = np.minimum(1.0, cleaned * bm25_scale_factor)
         values[path] = cleaned
 

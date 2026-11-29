@@ -24,7 +24,9 @@ from recommender.paths import AffinityPathIndex, CategoricalPathIndex, SynopsisP
 from recommender.properties import SimilarityProperty
 from recommender.retrieval import RetrievalEngine
 from recommender.union import (
+    SEMANTIC_EVIDENCE_PATHS,
     RetrievalGroupBudget,
+    RetrievalPath,
 )
 from recommender.weighted_v2 import WeightedV2Index
 
@@ -60,7 +62,10 @@ def _build_synopsis_index(
     tfidf_config: TfidfConfig | None,
     latent_config: LatentConfig | None,
 ) -> tuple[SynopsisPathIndex, tuple[str, ...]]:
-    """Fit the enabled synopsis indexes and return their active path names."""
+    """Fit requested synopsis indexes and return the paths that can nominate candidates.
+
+    A channel requested for scoring can fit from text when its feature block is absent.
+    """
     index = build_synopsis_path_index(anime_ids, synopsis_features)
     if include_bm25:
         block = bundle.block('synopsis-bm25')
@@ -68,7 +73,7 @@ def _build_synopsis_index(
             index.fit_bm25_matrix(block.values)
         else:
             index.fit_bm25()
-    if 'char_3_5g_tfidf' in active_paths:
+    if RetrievalPath.CHAR_3_5G_TFIDF in active_paths:
         index.fit_char_tfidf()
     if include_lsa:
         block = bundle.block('synopsis-lsa')
@@ -81,12 +86,15 @@ def _build_synopsis_index(
     if embedding_matrix is not None and include_embedding:
         index.fit_embedding_matrix(np.asarray(embedding_matrix, dtype=np.float32))
     enabled_paths = tuple(
-        path
+        path.value
         for path, enabled in (
-            ('bm25', include_bm25 and 'bm25' in active_paths),
-            ('char_3_5g_tfidf', 'char_3_5g_tfidf' in active_paths),
-            ('lsa', include_lsa and 'lsa' in active_paths),
-            ('embedding', include_embedding and embedding_matrix is not None and 'embedding' in active_paths),
+            (RetrievalPath.BM25, include_bm25 and RetrievalPath.BM25 in active_paths),
+            (RetrievalPath.CHAR_3_5G_TFIDF, RetrievalPath.CHAR_3_5G_TFIDF in active_paths),
+            (RetrievalPath.LSA, include_lsa and RetrievalPath.LSA in active_paths),
+            (
+                RetrievalPath.EMBEDDING,
+                include_embedding and embedding_matrix is not None and RetrievalPath.EMBEDDING in active_paths,
+            ),
         )
         if enabled
     )
@@ -109,34 +117,34 @@ def _build_structured_indexes(
     """Build categorical and affinity indexes for enabled structured paths using curated salience."""
     salience = salience_by_property or {}
     categorical: dict[str, CategoricalPathIndex] = {}
-    if 'genres' in active_paths:
-        categorical['genres'] = CategoricalPathIndex(
+    if RetrievalPath.GENRES in active_paths:
+        categorical[RetrievalPath.GENRES] = CategoricalPathIndex(
             anime_ids,
             genres,
             alpha=0.60,
             beta=0.40,
             weights=salience.get('genres'),
         )
-    if 'themes' in active_paths:
+    if RetrievalPath.THEMES in active_paths:
         resolved_themes = (
             pruned_themes
             if pruned_themes is not None
             else tuple(prune_within_layer_theme_labels(row) for row in themes)
         )
-        categorical['themes'] = CategoricalPathIndex(
+        categorical[RetrievalPath.THEMES] = CategoricalPathIndex(
             anime_ids,
             resolved_themes,
             alpha=0.75,
             beta=0.25,
             weights=salience.get('themes'),
         )
-    if 'tags' in active_paths:
+    if RetrievalPath.TAGS in active_paths:
         resolved_tags = (
             pruned_similarity_tags
             if pruned_similarity_tags is not None
             else tuple(prune_within_layer_tag_ids(similarity_tag_ids(row)) for row in tags)
         )
-        categorical['tags'] = CategoricalPathIndex(
+        categorical[RetrievalPath.TAGS] = CategoricalPathIndex(
             anime_ids,
             resolved_tags,
             alpha=0.80,
@@ -144,13 +152,15 @@ def _build_structured_indexes(
             weights=salience.get('tags'),
         )
     affinity: dict[str, AffinityPathIndex] = {}
-    if 'demographic' in active_paths:
-        affinity['demographic'] = AffinityPathIndex(anime_ids, demographics, DEMOGRAPHIC_COMPATIBILITY)
-    if 'studio' in active_paths and 'studio_ids' in frame.columns:
+    if RetrievalPath.DEMOGRAPHIC in active_paths:
+        affinity[RetrievalPath.DEMOGRAPHIC.value] = AffinityPathIndex(
+            anime_ids, demographics, DEMOGRAPHIC_COMPATIBILITY
+        )
+    if RetrievalPath.STUDIO in active_paths and 'studio_ids' in frame.columns:
         studio_values = tuple(
             tuple(str(studio_id) for studio_id in (values or ())) for values in frame['studio_ids'].to_list()
         )
-        affinity['studio'] = AffinityPathIndex(anime_ids, studio_values)
+        affinity[RetrievalPath.STUDIO.value] = AffinityPathIndex(anime_ids, studio_values)
     return categorical, affinity
 
 
@@ -175,7 +185,7 @@ def _build_retrieval_state(
     """Build weighted, synopsis, categorical, and affinity retrieval indexes."""
     weighted_v2 = (
         WeightedV2Index(bundle, properties=similarity_properties, availability_policy=availability_policy)
-        if 'weighted-v2' in active_paths
+        if RetrievalPath.WEIGHTED_V2 in active_paths
         else None
     )
     synopsis, enabled_synopsis_paths = _build_synopsis_index(
@@ -191,9 +201,7 @@ def _build_retrieval_state(
         latent_config=synopsis_latent_config,
     )
     resolved_paths = tuple(
-        path
-        for path in active_paths
-        if path not in {'bm25', 'char_3_5g_tfidf', 'lsa', 'embedding'} or path in enabled_synopsis_paths
+        path for path in active_paths if path not in SEMANTIC_EVIDENCE_PATHS or path in enabled_synopsis_paths
     )
     categorical, affinity = _build_structured_indexes(
         state.anime_ids,

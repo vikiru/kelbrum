@@ -32,6 +32,7 @@ from recommender.guards import (
     STORYLINE_ENTRYPOINT_COHERENCE_COSINE_THRESHOLD,
     STORYLINE_ENTRYPOINT_COHERENCE_DAMPING_FACTOR,
 )
+from recommender.union import RetrievalPath
 
 LOW_SEMANTIC_SOFT_FLOOR_COSINE_THRESHOLD: Final[float] = 0.38
 LOW_SEMANTIC_SOFT_FLOOR_FACTOR: Final[float] = 0.60
@@ -134,7 +135,7 @@ def _resolve_tone_multiplier(
     dense_cos = (
         rating_embedding_cosine.get(candidate.anime_id)
         if rating_embedding_cosine is not None and candidate.anime_id in rating_embedding_cosine
-        else candidate_evidence_scores.get('embedding', 0.50)
+        else candidate_evidence_scores.get(RetrievalPath.EMBEDDING, 0.50)
     )
     dense_cosine_val = float(dense_cos) if dense_cos is not None else 0.50
     candidate_clash_mask = (

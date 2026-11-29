@@ -45,6 +45,7 @@ from recommender.post_ranking_metadata import (
     resolve_effective_format as resolve_effective_format,
 )
 from recommender.structure_policy import NarrativeProfile, NarrativeStructurePolicy
+from recommender.union import RetrievalPath
 
 LOG_BUDGET_MIN: Final[float] = -0.18
 LOG_BUDGET_MAX: Final[float] = 0.12
@@ -276,7 +277,7 @@ def apply_metadata_post_ranking[CandidateT: _PostRankableCandidate](
     source_struct = narrative_profiles_by_id.get(source_id) if narrative_profiles_by_id is not None else None
     hook_and_tone_tags = CORE_NARRATIVE_TAGS | TONE_ATMOSPHERE_TAGS
     fitted_paths = getattr(synopsis_ranker, 'fitted_paths', ())
-    has_dense_sims = synopsis_ranker is not None and 'embedding' in fitted_paths
+    has_dense_sims = synopsis_ranker is not None and RetrievalPath.EMBEDDING in fitted_paths
     cache: dict[tuple[int, int], float] = pairwise_cosine_cache if pairwise_cosine_cache is not None else {}
 
     def _target_id(candidate: CandidateT) -> int:
@@ -308,7 +309,7 @@ def apply_metadata_post_ranking[CandidateT: _PostRankableCandidate](
         if source_index is not None:
             candidate_ids, candidate_indices = zip(*uncached_candidates, strict=True)
             batch_similarities = synopsis_ranker.pairwise_dense_similarities(
-                'embedding', source_index, candidate_indices
+                RetrievalPath.EMBEDDING, source_index, candidate_indices
             )
             for candidate_id, similarity in zip(candidate_ids, batch_similarities, strict=True):
                 if np.isfinite(similarity):

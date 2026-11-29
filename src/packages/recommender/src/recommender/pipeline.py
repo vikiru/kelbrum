@@ -71,6 +71,7 @@ from recommender.union import (
     SEMANTIC_EVIDENCE_PATHS,
     UNION_POLICY_IDENTITY,
     RetrievalDiagnostics,
+    RetrievalPath,
     build_union,
 )
 
@@ -168,9 +169,9 @@ class Recommender:
             state,
             inputs.bundle,
             active_retrieval_paths,
-            include_bm25=plan.has_path('bm25') or 'bm25' in self._scoring_paths,
-            include_lsa=plan.has_path('lsa') or 'lsa' in self._scoring_paths,
-            include_embedding=plan.has_path('embedding') or 'embedding' in self._scoring_paths,
+            include_bm25=plan.has_path(RetrievalPath.BM25) or RetrievalPath.BM25 in self._scoring_paths,
+            include_lsa=plan.has_path(RetrievalPath.LSA) or RetrievalPath.LSA in self._scoring_paths,
+            include_embedding=plan.has_path(RetrievalPath.EMBEDDING) or RetrievalPath.EMBEDDING in self._scoring_paths,
             synopsis_embedding_matrix=inputs.synopsis_embedding_matrix,
             synopsis_tfidf_config=inputs.synopsis_tfidf_config,
             synopsis_latent_config=inputs.synopsis_latent_config,
@@ -650,16 +651,16 @@ class Recommender:
                 fitted_paths = getattr(synopsis_ranker, 'fitted_paths', ())
                 active_scoring_paths = tuple(path for path in self._scoring_paths if path in fitted_paths)
                 bm25_similarities = (
-                    synopsis_ranker.pairwise_dense_similarities('bm25', source_index, target_indices)
-                    if 'bm25' in self._scoring_paths and 'bm25' in fitted_paths
+                    synopsis_ranker.pairwise_dense_similarities(RetrievalPath.BM25, source_index, target_indices)
+                    if RetrievalPath.BM25 in self._scoring_paths and RetrievalPath.BM25 in fitted_paths
                     else np.zeros(len(target_indices), dtype=np.float32)
                 )
                 lsa_similarities = (
-                    synopsis_ranker.pairwise_dense_similarities('lsa', source_index, target_indices)
-                    if 'lsa' in self._scoring_paths and 'lsa' in fitted_paths
+                    synopsis_ranker.pairwise_dense_similarities(RetrievalPath.LSA, source_index, target_indices)
+                    if RetrievalPath.LSA in self._scoring_paths and RetrievalPath.LSA in fitted_paths
                     else np.zeros(len(target_indices), dtype=np.float32)
                 )
-                if 'embedding' in self._scoring_paths and 'embedding' in fitted_paths:
+                if RetrievalPath.EMBEDDING in self._scoring_paths and RetrievalPath.EMBEDDING in fitted_paths:
                     candidate_ids = [candidate.anime_id for candidate in scoring_candidates]
                     cosine_target_ids = list(dict.fromkeys((*candidate_ids, *scoring_entity_ids.values())))
                     cosine_target_indices = [
@@ -674,7 +675,7 @@ class Recommender:
                         all_embedding_similarities = retrieval.embedding_cosines[row_number, cosine_target_indices]
                     else:
                         all_embedding_similarities = synopsis_ranker.pairwise_dense_similarities(
-                            'embedding', source_index, cosine_target_indices
+                            RetrievalPath.EMBEDDING, source_index, cosine_target_indices
                         )
                     rating_embedding_cosine = {}
                     for anime_id, similarity in zip(resolved_cosine_ids, all_embedding_similarities, strict=True):
@@ -785,7 +786,7 @@ class Recommender:
 
         synopsis_ranker = getattr(getattr(self, '_retrieval', None), 'synopsis', None)
         fitted_paths = getattr(synopsis_ranker, 'fitted_paths', ())
-        if synopsis_ranker is None or 'embedding' not in fitted_paths:
+        if synopsis_ranker is None or RetrievalPath.EMBEDDING not in fitted_paths:
             return fallback
 
         source_index = index_by_id.get(source_anime_id)
@@ -794,7 +795,7 @@ class Recommender:
 
         if source_rows is not None and hasattr(synopsis_ranker, 'pairwise_dense_similarities'):
             source_similarities = synopsis_ranker.pairwise_dense_similarities(
-                'embedding',
+                RetrievalPath.EMBEDDING,
                 source_index,
                 range(len(self._catalogue_state.anime_ids)),
             )
@@ -802,7 +803,9 @@ class Recommender:
             candidate_similarity = float(source_similarities[candidate_index])
             return candidate_similarity if np.isfinite(candidate_similarity) else fallback
 
-        similarities = synopsis_ranker.pairwise_dense_similarities('embedding', source_index, [candidate_index])
+        similarities = synopsis_ranker.pairwise_dense_similarities(
+            RetrievalPath.EMBEDDING, source_index, [candidate_index]
+        )
         if len(similarities) > 0 and np.isfinite(similarities[0]):
             candidate_similarity = float(similarities[0])
             if hasattr(self, '_pairwise_dense_cosine_cache'):

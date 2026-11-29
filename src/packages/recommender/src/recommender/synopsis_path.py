@@ -84,7 +84,7 @@ class SynopsisPathIndex:
         max_features: int = 35_000,
     ) -> None:
         """Fit a character 3-5 n-gram TF-IDF sparse matrix."""
-        self._features['char_3_5g_tfidf'] = char_tfidf(
+        self._features[RetrievalPath.CHAR_3_5G_TFIDF.value] = char_tfidf(
             self._texts,
             ngram_range=ngram_range,
             min_df=min_df,
@@ -92,29 +92,29 @@ class SynopsisPathIndex:
             sublinear_tf=sublinear_tf,
             max_features=max_features,
         )
-        self._normalized_features.pop('char_3_5g_tfidf', None)
+        self._normalized_features.pop(RetrievalPath.CHAR_3_5G_TFIDF, None)
 
     def fit_char_tfidf_matrix(self, values: csr_matrix) -> None:
         """Fit an already-generated, row-aligned character TF-IDF matrix."""
         if values.shape[0] != self.anime_ids.size:
             raise ValueError('char TF-IDF matrix must align with anime IDs')
-        self._features['char_3_5g_tfidf'] = values
-        self._normalized_features.pop('char_3_5g_tfidf', None)
+        self._features[RetrievalPath.CHAR_3_5G_TFIDF.value] = values
+        self._normalized_features.pop(RetrievalPath.CHAR_3_5G_TFIDF, None)
 
     def fit_tfidf(self, config: TfidfConfig | None = None) -> None:
         self._features['tfidf'] = tfidf(self._texts, config).matrix
         self._normalized_features.pop('tfidf', None)
 
     def fit_bm25(self) -> None:
-        self._features['bm25'] = bm25(self._texts).matrix
-        self._normalized_features.pop('bm25', None)
+        self._features[RetrievalPath.BM25.value] = bm25(self._texts).matrix
+        self._normalized_features.pop(RetrievalPath.BM25, None)
 
     def fit_bm25_matrix(self, values: csr_matrix) -> None:
         """Fit an already-generated, row-aligned BM25 matrix."""
         if values.shape[0] != self.anime_ids.size:
             raise ValueError('BM25 matrix must align with anime IDs')
-        self._features['bm25'] = values
-        self._normalized_features.pop('bm25', None)
+        self._features[RetrievalPath.BM25.value] = values
+        self._normalized_features.pop(RetrievalPath.BM25, None)
 
     def fit_lsa(
         self,
@@ -122,25 +122,25 @@ class SynopsisPathIndex:
         latent_config: LatentConfig | None = None,
     ) -> None:
         tfidf_features = tfidf(self._texts, tfidf_config)
-        self._features['lsa'] = lsa(tfidf_features, latent_config)
-        self._normalized_features.pop('lsa', None)
-        self._cuda_tensors.pop('lsa', None)
+        self._features[RetrievalPath.LSA.value] = lsa(tfidf_features, latent_config)
+        self._normalized_features.pop(RetrievalPath.LSA, None)
+        self._cuda_tensors.pop(RetrievalPath.LSA, None)
 
     def fit_lsa_matrix(self, values: FloatVector | np.ndarray) -> None:
         """Fit an already-generated, row-aligned LSA matrix."""
         if values.ndim != _MATRIX_DIMENSIONS or values.shape[0] != self.anime_ids.size:
             raise ValueError('LSA matrix must align with anime IDs')
-        self._features['lsa'] = np.asarray(values, dtype=np.float32)
-        self._normalized_features.pop('lsa', None)
-        self._cuda_tensors.pop('lsa', None)
+        self._features[RetrievalPath.LSA.value] = np.asarray(values, dtype=np.float32)
+        self._normalized_features.pop(RetrievalPath.LSA, None)
+        self._cuda_tensors.pop(RetrievalPath.LSA, None)
 
     def fit_embedding_matrix(self, values: FloatVector) -> None:
         """Fit an already-generated, row-aligned embedding matrix."""
         if values.ndim != _MATRIX_DIMENSIONS or values.shape[0] != self.anime_ids.size:
             raise ValueError('embedding matrix must align with anime IDs')
-        self._features['embedding'] = np.asarray(values, dtype=np.float32)
-        self._normalized_features.pop('embedding', None)
-        self._cuda_tensors.pop('embedding', None)
+        self._features[RetrievalPath.EMBEDDING.value] = np.asarray(values, dtype=np.float32)
+        self._normalized_features.pop(RetrievalPath.EMBEDDING, None)
+        self._cuda_tensors.pop(RetrievalPath.EMBEDDING, None)
         self._embedding_hubness_computed = False
         self._embedding_hubness_penalty = None
 
@@ -535,7 +535,7 @@ class SynopsisPathIndex:
     @property
     def fitted_paths(self) -> tuple[str, ...]:
         """Return names of all currently fitted synopsis paths."""
-        return tuple(self._features.keys())
+        return tuple(self._features)
 
     def _normalized_path(self, path: str) -> FloatVector | csr_matrix:
         """Return a cached L2-normalized matrix for a fitted path."""
