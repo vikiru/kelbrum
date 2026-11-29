@@ -4,6 +4,8 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
+from msgspec.structs import replace
+
 from config import (
     Settings,
     bind_logger,
@@ -333,8 +335,10 @@ def _catalogue_profile(profile: str) -> CatalogueProfile:
         return CatalogueProfile.r_plus(limit=50)
     if profile == 'sfw':
         return CatalogueProfile.sfw(limit=50)
-    if profile in {'default', 'all'}:
+    if profile == 'all':
         return CatalogueProfile.all_anime(limit=50)
+    if profile == 'default':
+        return replace(CatalogueProfile.all_anime(limit=50), name=profile)
     raise ValueError(f'unsupported catalogue profile: {profile}')
 
 

@@ -117,6 +117,7 @@ class TenraiClient:
             snapshot_path=snapshot_path,
             full_artifact_path=full_artifact_path,
             acceptance_policy=policy,
+            profile_name=self._profile_name,
             log=_FetchLoggerAdapter(self._log),
         )
 

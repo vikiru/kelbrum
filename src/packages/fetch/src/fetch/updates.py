@@ -128,6 +128,16 @@ def _persist_update_artifacts(
         )
     save_manifest(manifest_path, updated_manifest)
 
+    if full_artifact_path is not None and full_map is not None and full_map.keys() != snapshot_map.keys():
+        if log is not None:
+            log.warning(
+                'Skipping enrichment publication for {} ({} missing IDs, {} unexpected IDs).',
+                full_artifact_path,
+                len(snapshot_map.keys() - full_map.keys()),
+                len(full_map.keys() - snapshot_map.keys()),
+            )
+        return len(sorted_snapshot)
+
     if full_artifact_path is not None and full_map is not None:
         sorted_full = [full_map[key] for key in sorted(full_map)]
         write_json(full_artifact_path, sorted_full)
@@ -168,6 +178,7 @@ def update_anime_records(
     snapshot_path: Path,
     full_artifact_path: Path | None = None,
     acceptance_policy: CatalogueAcceptancePolicy | None = None,
+    profile_name: str | None = None,
     log: UpdateLogger | None = None,
 ) -> UpdateResult:
     """Fetch specific anime records by ID and integrate them into existing snapshot artifacts."""
@@ -240,7 +251,7 @@ def update_anime_records(
         default_mode='all',
         filters_signature=None,
         completed_pages=None,
-        profile_name=None,
+        profile_name=profile_name,
         rejected_count=rejected_count,
         accumulate_rejected=True,
         log=log,
