@@ -1,5 +1,5 @@
-from features.origin_language import OriginLanguage, infer_origin_language
 from fetch.contracts import AnimeRelation, RelationEntry, TenraiAnimeEntry
+from processing.origin_language import OriginLanguage, infer_origin_language
 
 
 def test_origin_language_uses_relation_and_script_evidence() -> None:
