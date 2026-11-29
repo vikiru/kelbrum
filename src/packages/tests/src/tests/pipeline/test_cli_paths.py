@@ -5,7 +5,7 @@ import pytest
 
 import pipeline.__main__ as pipeline_cli
 from features.config import EmbeddingSource
-from fetch.errors import FetchError
+from fetch.transport import FetchError
 from fetch.updates import UpdateResult
 from pipeline.__main__ import _profile_paths
 from pipeline.contracts import PipelineRunRequest
@@ -19,8 +19,8 @@ def _ignore_logging_setup(**_options: object) -> int:
 def test_default_profile_uses_generic_local_snapshot_pair() -> None:
     paths = _profile_paths('default')
 
-    assert paths.snapshot.name == 'tenrai-anime.full.json'
-    assert paths.checkpoint.name == 'tenrai-anime.full.checkpoint.json'
+    assert paths.snapshot.name == 'tenrai-anime.json'
+    assert paths.checkpoint.name == 'tenrai-anime.checkpoint.json'
     assert paths.full_artifact.name == 'tenrai-anime.full.json'
 
 

@@ -18,6 +18,7 @@ def to_card_metadata(record: CanonicalAnime) -> AnimeCardMetadata:
         mal_id=record.mal_id,
         title=record.title,
         title_english=record.title_english,
+        title_japanese=record.title_japanese,
         images=record.images,
         year=record.year,
         score=record.score,
@@ -54,18 +55,19 @@ def _rank_franchise_groups(
     records: tuple[CanonicalAnime, ...], *, relationship_index: RelationshipIndex | None
 ) -> tuple[AnimeCardMetadata, ...]:
     """Group eligible records, retain each group's strongest score, and rank it."""
-    records_by_id = {record.mal_id: record for record in records}
     supported_ids = {
         record.mal_id for record in records if (record.anime_type or '').strip().upper() in SUPPORTED_FRANCHISE_TYPES
     }
     groups: dict[frozenset[int], list[CanonicalAnime]] = {}
     for record in records:
-        is_supported_type = (record.anime_type or '').strip().upper() in SUPPORTED_FRANCHISE_TYPES
+        if record.mal_id not in supported_ids:
+            continue
         eligible_family = frozenset({record.mal_id})
-        if is_supported_type and relationship_index is not None:
-            eligible_family = frozenset(records_by_id).intersection(relationship_index.franchise_members(record.mal_id))
-            eligible_family &= supported_ids
-        groups.setdefault(frozenset(eligible_family), []).append(record)
+        if relationship_index is not None:
+            eligible_family = (relationship_index.franchise_members(record.mal_id) & supported_ids) or frozenset(
+                {record.mal_id}
+            )
+        groups.setdefault(eligible_family, []).append(record)
 
     ranked: list[tuple[float, int, AnimeCardMetadata]] = []
     for members in groups.values():
@@ -87,6 +89,7 @@ def _rank_franchise_groups(
                     mal_id=representative.mal_id,
                     title=representative.title,
                     title_english=representative.title_english,
+                    title_japanese=representative.title_japanese,
                     images=representative.images,
                     year=representative.year,
                     score=round(franchise_score, 2),

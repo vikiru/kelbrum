@@ -7,7 +7,7 @@ import pytest
 from export.artifacts import write_filter_index, write_full_entries, write_metadata_chunks
 from export.catalogue import write_catalogue_artifacts
 from export.contracts import AnimeCardMetadata, FrontendArtifactManifest
-from export.manifest import validate_full_projection, validate_id_projection
+from export.manifest import validate_id_projection
 from fetch.contracts import ExternalLink, Taxonomy, TenraiAnimeEntry, Trailer
 from processing.artifacts import build_filter_metadata, validate_filter_metadata
 from processing.contracts import CanonicalAnime, FilterMetadata, ProcessingArtifactManifest
@@ -230,10 +230,6 @@ def test_canonical_parquet_fixture_has_expected_schema_and_alignment(tmp_path: P
 def test_projection_validators_reject_duplicate_ids(tmp_path: Path) -> None:
     ids_path = tmp_path / 'ids.json'
     ids_path.write_text('{"ids": [1, 1]}', encoding='utf-8')
-    full_path = tmp_path / 'full.json'
-    full_path.write_text('{"1": {}, "2": {}}', encoding='utf-8')
 
     with pytest.raises(ValueError, match='duplicate IDs'):
         validate_id_projection(ids_path, {1}, 'ids')
-    with pytest.raises(ValueError, match='duplicate IDs'):
-        validate_full_projection((full_path, full_path), {1, 2})

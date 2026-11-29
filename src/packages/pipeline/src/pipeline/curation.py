@@ -4,9 +4,8 @@ from collections.abc import Mapping, Sequence
 
 import msgspec
 
+from anime_catalogue.tag_assignment import TagAssignment, get_tag_assignment_registry
 from config import derive_payload_identity
-from features.tag_assignment import get_tag_assignment_registry
-from features.tags import TagAssignment
 from graph.registry import load_manual_relationships, manual_relationships_identity
 from processing.metadata_corrections import (
     ThemeCorrection,
@@ -54,11 +53,11 @@ class CurationAudit(msgspec.Struct, frozen=True):
     @property
     def missing_count(self) -> int:
         """Return the number of distinct missing curation references."""
-        return (
-            len(self.missing_theme_ids)
-            + len(self.missing_genre_ids)
-            + len(self.missing_tag_ids)
-            + len(self.missing_relation_ids)
+        return len(
+            set(self.missing_theme_ids)
+            | set(self.missing_genre_ids)
+            | set(self.missing_tag_ids)
+            | set(self.missing_relation_ids)
         )
 
 
@@ -93,6 +92,8 @@ def _theme_additions(corrections: Sequence[ThemeCorrection]) -> dict[int, tuple[
     """Flatten theme corrections into one anime-indexed mapping."""
     additions: dict[int, tuple[str, ...]] = {}
     for correction in corrections:
+        if not correction.themes:
+            continue
         for anime_id in correction.anime_ids:
             additions[anime_id] = (*additions.get(anime_id, ()), *correction.themes)
     return additions
@@ -102,6 +103,8 @@ def _theme_removals(corrections: Sequence[ThemeCorrection]) -> dict[int, tuple[s
     """Flatten curated theme removals into one anime-indexed mapping."""
     removals: dict[int, tuple[str, ...]] = {}
     for correction in corrections:
+        if not correction.remove_themes:
+            continue
         for anime_id in correction.anime_ids:
             removals[anime_id] = (*removals.get(anime_id, ()), *correction.remove_themes)
     return removals
@@ -111,6 +114,8 @@ def _genre_additions(corrections: Sequence[ThemeCorrection]) -> dict[int, tuple[
     """Flatten manual genre corrections into one anime-indexed mapping."""
     additions: dict[int, tuple[str, ...]] = {}
     for correction in corrections:
+        if not correction.genres:
+            continue
         for anime_id in correction.anime_ids:
             additions[anime_id] = (*additions.get(anime_id, ()), *correction.genres)
     return additions

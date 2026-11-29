@@ -8,10 +8,12 @@ from fetch.contracts import TenraiAnimeEntry
 from fetch.filters import CatalogueFilters
 from pipeline.contracts import CatalogueProfilePaths, PipelineRunRequest
 from pipeline.plan import PipelinePlan
+from pipeline.relationship_cache import CachedRelationshipGraph
 from pipeline.run import _processed_cache_matches, run_catalogue_pipeline
 from processing.eligibility import EligibilityPolicy
 from recommender.contracts import RecommendationConfig
 from storage.json_io import read_json, write_json
+from storage.msgpack_io import read_msgpack
 
 
 class FakePipelineClient:
@@ -120,7 +122,7 @@ def test_small_pipeline_runs_from_fake_client_to_temporary_export(tmp_path: Path
     assert (frontend_dir / 'artifact-manifest.json').is_file()
     assert (tmp_path / 'relationship-graph.json').is_file()
     first_manifest = read_json(frontend_dir / 'artifact-manifest.json', dict[str, object])
-    first_graph = read_json(tmp_path / 'relationship-graph.json', dict[str, object])
+    first_graph = read_msgpack(tmp_path / 'relationship-graph.json', CachedRelationshipGraph)
     first_chunks = read_json(tmp_path / 'recommendations' / 'chunk-0000.json', dict[str, list[int]])
     first_chunk_bytes = (tmp_path / 'recommendations' / 'chunk-0000.json').read_bytes()
     assert set(first_chunks) == {'1', '2'}
@@ -139,8 +141,8 @@ def test_small_pipeline_runs_from_fake_client_to_temporary_export(tmp_path: Path
         == first_manifest['build_identity']
     )
     assert (
-        read_json(tmp_path / 'relationship-graph.json', dict[str, object])['build_identity']
-        == first_graph['build_identity']
+        read_msgpack(tmp_path / 'relationship-graph.json', CachedRelationshipGraph).build_identity
+        == first_graph.build_identity
     )
     assert (tmp_path / 'recommendations' / 'chunk-0000.json').read_bytes() == first_chunk_bytes
 

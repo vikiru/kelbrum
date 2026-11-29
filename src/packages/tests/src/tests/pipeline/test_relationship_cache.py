@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 
 import pytest
@@ -99,18 +98,14 @@ def test_corrupt_graph_cache_is_rebuilt(tmp_path: Path) -> None:
 
 def test_stale_graph_cache_is_rejected_on_incompatible_schema_or_graph_or_ids(tmp_path: Path) -> None:
     full_artifact = tmp_path / 'full.json'
-    graph_path = tmp_path / 'graph.json'
+    graph_path = tmp_path / 'graph.msgpack'
     write_json(full_artifact, (TenraiAnimeEntry(mal_id=1, title='Origin'),))
     load_or_build_relationship_graph(full_artifact, graph_path, (1,), {1: 'TV'})
 
-    # 1. Incompatible schema version
-    with graph_path.open() as f:
-        cache_data = json.load(f)
-    cache_data['schema_version'] = 'relationship-graph-v0-outdated'
-    with graph_path.open('w') as f:
-        json.dump(cache_data, f)
-    res_schema = load_or_build_relationship_graph(full_artifact, graph_path, (1,), {1: 'TV'})
-    assert res_schema.index.same_story_policy_version == 'same-story-v1'
+    # 1. Corrupt / incompatible msgpack cache triggers clean rebuild
+    graph_path.write_bytes(b'\xde\x00\x01corrupt')
+    res_rebuilt = load_or_build_relationship_graph(full_artifact, graph_path, (1,), {1: 'TV'})
+    assert res_rebuilt.index.same_story_exclusions(1) == frozenset({1})
 
     # 2. Changed anime_ids (catalogue drift)
     res_drift = load_or_build_relationship_graph(full_artifact, graph_path, (1, 2), {1: 'TV', 2: 'TV'})

@@ -8,9 +8,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+from config import bind_logger
 from export.contracts import FrontendArtifactManifest
 from storage.hashing import sha256_file
 from storage.json_io import read_json
+
+log = bind_logger(package='export', stage='publication')
 
 
 def create_staging_directory(destination: Path) -> Path:
@@ -28,12 +31,15 @@ def publish_staged_directory(staging: Path, destination: Path) -> None:
     if destination.is_symlink():
         raise ValueError('active artifact path must be a directory')
     if not destination.exists():
+        staging.chmod(0o755)
         staging.replace(destination)
         return
     if not destination.is_dir():
         raise ValueError('active artifact path must be a directory')
+    staging.chmod(0o755)
     _exchange_directories(staging, destination)
     shutil.rmtree(staging, ignore_errors=True)
+    log.info('Published staged frontend artifacts to {}.', destination)
 
 
 def validate_staged_artifacts(staging: Path, expected_count: int) -> None:
@@ -56,13 +62,15 @@ def validate_staged_artifacts(staging: Path, expected_count: int) -> None:
         paths.add(item.path)
     if not paths:
         raise ValueError('staged frontend manifest contains no artifacts')
+    log.info('Validated {} staged frontend artifacts ({} anime).', len(paths), expected_count)
 
 
 def _exchange_directories(first: Path, second: Path) -> None:
     if sys.platform == 'linux':
         try:
             _try_linux_exchange(first, second)
-        except OSError:
+        except OSError as error:
+            log.warning('Atomic renameat2 directory swap failed ({}); falling back to non-atomic swap.', error)
             _fallback_exchange_directories(first, second)
         return
     _fallback_exchange_directories(first, second)

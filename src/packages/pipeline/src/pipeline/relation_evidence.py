@@ -65,9 +65,9 @@ def normalize_relation_evidence(
     )
 
 
+_RELATION_TYPE_BY_CASEFOLD = {member.value.casefold(): member for member in RelationType}
+
+
 def _relation_type(value: str) -> RelationType:
     """Map source relation labels into the graph vocabulary."""
-    try:
-        return RelationType(value)
-    except ValueError:
-        return RelationType.OTHER
+    return _RELATION_TYPE_BY_CASEFOLD.get(value.strip().casefold(), RelationType.OTHER)
