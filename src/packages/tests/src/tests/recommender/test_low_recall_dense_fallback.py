@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from recommender.pipeline import LOW_RECALL_FALLBACK_TRIGGER, Recommender
 from recommender.surfacing import RawRecommendation, SurfacingPolicy
@@ -104,3 +105,46 @@ def test_low_recall_fallback_skips_when_primary_meets_trigger() -> None:
     items = rec._present_raw_items(primary, limit=20, source_anime_id=1)
     assert len(items) == LOW_RECALL_FALLBACK_TRIGGER
     assert [item.anime_id for item in items] == list(range(2, 2 + LOW_RECALL_FALLBACK_TRIGGER))
+
+
+@pytest.mark.parametrize(
+    ('policy', 'primary_score', 'exclusions_by_id', 'expected_ids'),
+    [
+        (SurfacingPolicy(maximum_results=1), 0.90, {}, [2]),
+        (SurfacingPolicy(minimum_score=0.08), 0.08, {}, [2]),
+        (SurfacingPolicy(), 0.90, {2: frozenset({3})}, [2, 4]),
+        (SurfacingPolicy(), 0.90, {3: frozenset({2})}, [2, 4]),
+    ],
+    ids=['result-cap', 'score-floor', 'selected-excludes-fallback', 'fallback-excludes-selected'],
+)
+def test_low_recall_fallback_respects_display_rules(
+    policy: SurfacingPolicy,
+    primary_score: float,
+    exclusions_by_id: dict[int, frozenset[int]],
+    expected_ids: list[int],
+) -> None:
+    recommender = _build_minimal_recommender(
+        anime_ids=(1, 2, 3, 4),
+        genres=(('comedy',),) * 4,
+        ratings=('PG',) * 4,
+        demographics=((),) * 4,
+        ineligible_ids_by_profile={},
+        cosine_row=np.array([1.0, 0.9, 0.8, 0.7]),
+        source_anime_id=1,
+        exclusions_by_id=exclusions_by_id,
+    )
+    recommender._surfacing_policy = policy
+    primary = RawRecommendation(
+        anime_id=2,
+        witness_member_id=2,
+        score=primary_score,
+        retrieval_paths=('embedding',),
+        semantic_available=True,
+        categorical_available=True,
+    )
+
+    items = recommender._present_raw_items((primary,), limit=20, source_anime_id=1)
+
+    assert [item.anime_id for item in items] == expected_ids
+    assert items[0].score == primary_score
+    assert all(item.score >= policy.minimum_score for item in items)

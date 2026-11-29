@@ -408,7 +408,10 @@ class Recommender:
         if source_index is None:
             return surfaced_items
 
-        target_count = min(limit, LOW_RECALL_FALLBACK_MAX_RESULTS)
+        target_count = min(limit, self._surfacing_policy.maximum_results, LOW_RECALL_FALLBACK_MAX_RESULTS)
+        if len(surfaced_items) >= target_count:
+            return surfaced_items
+
         source_genres = frozenset(self._catalogue_state.genres[source_index])
         profile_key = (
             self._catalogue_state.ratings[source_index],
@@ -425,12 +428,6 @@ class Recommender:
         source_franchise_id = franchise_id_by_id.get(source_anime_id)
 
         seen_ids: set[int] = {source_anime_id, *(item.anime_id for item in surfaced_items)}
-        franchise_counts: dict[int, int] = {}
-        for item in surfaced_items:
-            fid = franchise_id_by_id.get(item.anime_id)
-            if fid is not None:
-                franchise_counts[fid] = franchise_counts.get(fid, 0) + 1
-
         score_ceiling = min((item.score for item in surfaced_items), default=1.0) * 0.95
         scan_count = min(LOW_RECALL_FALLBACK_SCAN_LIMIT, int(cosine_row.size))
         top_indices = np.argpartition(cosine_row, -scan_count)[-scan_count:]
@@ -443,8 +440,6 @@ class Recommender:
 
         fallback_hits: list[tuple[int, int, float]] = []
         for row_idx in top_indices:
-            if len(surfaced_items) + len(fallback_hits) >= target_count:
-                break
             cosine = float(cosine_row[row_idx])
             if not np.isfinite(cosine):
                 continue
@@ -477,16 +472,8 @@ class Recommender:
             candidate_franchise_id = franchise_id_by_id.get(entrypoint_id)
             if source_franchise_id is not None and candidate_franchise_id == source_franchise_id:
                 continue
-            if (
-                candidate_franchise_id is not None
-                and franchise_counts.get(candidate_franchise_id, 0) >= self._surfacing_policy.max_per_franchise
-            ):
-                continue
-
             fallback_hits.append((entrypoint_id, candidate_id, cosine))
             seen_ids.add(entrypoint_id)
-            if candidate_franchise_id is not None:
-                franchise_counts[candidate_franchise_id] = franchise_counts.get(candidate_franchise_id, 0) + 1
 
         if not fallback_hits:
             return surfaced_items
@@ -506,7 +493,14 @@ class Recommender:
                     categorical_available=bool(source_genres),
                 )
             )
-        return tuple(combined)
+        return self._surfacing_policy.select_in_order(
+            combined,
+            franchise_by_id=rel_index.franchise_by_id if rel_index else None,
+            franchise_id_by_id=franchise_id_by_id,
+            same_story_exclusions_by_id=rel_index.exclusions_by_id if rel_index else None,
+            source_anime_id=source_anime_id,
+            limit=target_count,
+        )
 
     def _score_batch(
         self,
