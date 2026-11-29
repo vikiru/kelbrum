@@ -35,7 +35,7 @@ def test_enrichment_writes_sorted_entries_and_removes_resume_state(tmp_path: Pat
 
     assert tuple(entry.mal_id for entry in result) == (10, 20)
     assert source.requested_ids == [10, 20]
-    assert not output.with_name('full.partial.json').exists()
+    assert not output.with_name('full.partial.jsonl').exists()
     assert not output.with_name('full.checkpoint.json').exists()
     assert read_json(output.with_name('full.manifest.json'), dict[str, object])['route'] == 'fixture-route'
 

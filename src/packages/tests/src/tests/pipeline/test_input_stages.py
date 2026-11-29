@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from fetch.contracts import TenraiAnimeEntry, TenraiListResponse
+from fetch.enrichment import enrich_entries
 from fetch.filters import CatalogueFilters
 from fetch.updates import update_anime_records
 from pipeline.__main__ import _catalogue_profile
@@ -49,12 +50,10 @@ class FakeCatalogueClient:
         *,
         overwrite: bool,
         profile: str | None,
-    ) -> list[TenraiAnimeEntry]:
-        del profile
+    ) -> tuple[TenraiAnimeEntry, ...]:
         assert overwrite == output_path.exists()
         self.enrich_calls.append((tuple(anime_ids), output_path))
-        write_json(output_path, self.entries)
-        return self.entries
+        return enrich_entries(self, anime_ids, output_path, overwrite=overwrite, profile=profile)
 
 
 def test_input_workflow_uses_only_explicit_temporary_paths(tmp_path: Path) -> None:
@@ -70,7 +69,7 @@ def test_input_workflow_uses_only_explicit_temporary_paths(tmp_path: Path) -> No
     assert enriched == entries
     assert client.catalogue_calls == [(checkpoint, snapshot)]
     assert client.enrich_calls == [((20,), full_artifact)]
-    assert set(tmp_path.iterdir()) == {snapshot, full_artifact}
+    assert set(tmp_path.iterdir()) == {snapshot, full_artifact, tmp_path / 'full.manifest.json'}
 
 
 @pytest.mark.parametrize('existing_full_ids', [(), (1,), (1, 2)], ids=['missing', 'partial', 'complete'])
@@ -96,7 +95,8 @@ def test_targeted_update_resolves_enrichment_coverage(tmp_path: Path, existing_f
     assert manifest.is_file() == (existing_full_ids == (1, 2))
     updated_snapshot = read_json(snapshot, list[TenraiAnimeEntry])
     assert updated_snapshot == records
-    assert load_or_enrich(client, updated_snapshot, full_artifact, overwrite=False, profile='default') == records
+    for _ in range(2):
+        assert load_or_enrich(client, updated_snapshot, full_artifact, overwrite=False, profile='default') == records
     expected_calls: list[tuple[tuple[int, ...], Path]] = (
         [] if existing_full_ids == (1, 2) else [((1, 2, 3), full_artifact)]
     )
