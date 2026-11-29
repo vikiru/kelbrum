@@ -1,18 +1,17 @@
 """Explicit embedding model acquisition for the production feature cache."""
 
-from __future__ import annotations
-
 import argparse
+from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from huggingface_hub import snapshot_download
 
 from config import Settings, bind_logger, huggingface_model_path, setup_logging
-from features.constants import DEFAULT_EMBEDDING_MODEL
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
+from features.constants import (
+    DEFAULT_EMBEDDING_MODEL,
+    EMBEDDING_MODEL_ALIASES,
+    resolve_embedding_model_id,
+)
 
 
 def _validate_model_directory(path: Path) -> Path:
@@ -30,29 +29,29 @@ def download_embedding_model(
     model_name: str = DEFAULT_EMBEDDING_MODEL,
     destination: Path | None = None,
 ) -> Path:
-    """Download the production embedding model into the shared cache."""
-    target = destination or huggingface_model_path(model_name)
+    """Download a known alias or custom HF embedding model into the shared cache."""
+    resolved_id = resolve_embedding_model_id(model_name)
+    target = destination or huggingface_model_path(resolved_id)
     downloaded = snapshot_download(
-        repo_id=model_name,
+        repo_id=resolved_id,
         local_dir=target,
         allow_patterns=['*.json', '*.safetensors', '*.bin', '*.txt', '*.model'],
     )
     return _validate_model_directory(Path(downloaded))
 
 
-def download_minilm(destination: Path | None = None) -> Path:
-    """Download MiniLM into the shared cache for lightweight local testing."""
-    return download_embedding_model('sentence-transformers/all-MiniLM-L6-v2', destination)
-
-
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser for explicit embedding model acquisition."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    aliases = ', '.join(alias.value for alias in EMBEDDING_MODEL_ALIASES)
+    parser = argparse.ArgumentParser(
+        prog='python -m features.model_download',
+        description=__doc__,
+    )
     parser.add_argument(
         '--model',
         type=str,
         default=DEFAULT_EMBEDDING_MODEL,
-        help=f'Hugging Face model repo ID to download (default: {DEFAULT_EMBEDDING_MODEL}).',
+        help=(f'Known model alias ({aliases}) or custom Hugging Face repo ID (default: {DEFAULT_EMBEDDING_MODEL}).'),
     )
     parser.add_argument(
         '--destination',
@@ -70,8 +69,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     log = bind_logger(package='features', stage='model-download')
     try:
         path = download_embedding_model(model_name=args.model, destination=args.destination)
-    except (OSError, RuntimeError, ValueError) as error:
-        log.log('ERROR', 'Embedding model download failed: {}', error)
+    except (OSError, RuntimeError, ValueError):
+        log.exception('Embedding model download failed.')
         return 1
     log.info('Embedding model available at {}', path)
     return 0

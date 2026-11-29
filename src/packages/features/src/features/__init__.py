@@ -1,30 +1,29 @@
 """Kelbrum features package."""
 
+from anime_catalogue.tag_assignment import (
+    TagAssignment,
+    TagAssignmentRegistry,
+    apply_tag_assignments,
+    get_manual_tag_assignments,
+    get_tag_assignment_registry,
+    tag_assignment_registry_identity,
+)
 from features.blocks import AvailabilityPolicy
 from features.categorical_blocks import CategoricalEncoding, CategoricalProperty, default_categorical_properties
-from features.composition import FeatureAssemblyPlan, FeatureStage, FeatureStageObserver, default_feature_stages
+from features.composition import FeatureAssemblyPlan, FeatureStage, default_feature_stages
 from features.config import EmbeddingModel, EmbeddingSource, FeatureConfig
 from features.constants import (
     DEFAULT_EMBEDDING_MODEL,
     EMBEDDING_MODEL_CALIBRATIONS,
     default_embedding_gate,
 )
-from features.tag_assignment import (
-    TagAssignmentRegistry,
-    get_manual_tag_assignments,
-    get_tag_assignment_registry,
-    tag_assignment_registry_identity,
-)
 from features.tags import (
     TAG_REGISTRY,
     TAGS,
     Tag,
-    TagAssignment,
     TagDefinition,
     TagRegistry,
-    apply_tag_assignments,
     tag_registry_identity,
-    validate_tags_against_taxonomy,
 )
 
 __all__ = [
@@ -40,7 +39,6 @@ __all__ = [
     'FeatureAssemblyPlan',
     'FeatureConfig',
     'FeatureStage',
-    'FeatureStageObserver',
     'Tag',
     'TagAssignment',
     'TagAssignmentRegistry',
@@ -54,5 +52,4 @@ __all__ = [
     'get_tag_assignment_registry',
     'tag_assignment_registry_identity',
     'tag_registry_identity',
-    'validate_tags_against_taxonomy',
 ]

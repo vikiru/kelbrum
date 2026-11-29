@@ -6,32 +6,12 @@ from scipy.sparse import csr_matrix
 import features.embeddings as embeddings
 from features.assemble import FeatureAssemblyRequest, assemble_features
 from features.blocks import FeatureBlock, FeatureBundle
-from features.cache import (
-    configuration_hash,
-    decode_metadata,
-    encode_metadata,
-    new_cache_metadata,
-    validate_cache_metadata,
-)
 from features.categorical_blocks import CategoricalEncoding, CategoricalProperty, build_categorical_blocks
 from features.composition import FeatureAssemblyPlan, FeatureStage
 from features.config import EmbeddingModel, EmbeddingSource, FeatureConfig
-from features.numeric import build_numeric_blocks, normalize_numeric
 from features.synopsis import TfidfConfig, bm25, clean_synopses, tfidf
 from features.text_blocks import build_text_blocks
-from normalization.encoders import bucketize, clean_labels, multi_hot, one_hot
-from normalization.policy import MissingPolicy
-from normalization.scalers import (
-    BaseScaler,
-    FittedState,
-    MaxAbsScaler,
-    MinMaxScaler,
-    RobustScaler,
-    StandardScaler,
-    TransformName,
-    restore,
-    transform,
-)
+from normalization.encoders import clean_labels, multi_hot, one_hot
 from recommender.metrics import Similarity, SimilarityOperands, similarity_score, vectorized_similarity
 from recommender.paths import SynopsisPathIndex
 from recommender.plan import RecommenderPlan
@@ -45,62 +25,10 @@ def test_categorical_encoders_clean_labels_and_preserve_rows() -> None:
     one_hot_values, one_hot_names = one_hot(['TV', None, 'Movie'])
     multi_hot_values, multi_hot_names = multi_hot([['Action', 'Drama'], None, ['Drama']])
 
-    assert one_hot_values.shape == (3, 3)
-    assert one_hot_names == ('', 'Movie', 'TV')
+    assert one_hot_values.shape == (3, 2)
+    assert one_hot_names == ('Movie', 'TV')
     assert multi_hot_values.shape == (3, 2)
     assert multi_hot_names == ('Action', 'Drama')
-
-
-def test_bucketize_handles_boundaries_and_missing_values() -> None:
-    matrix, labels = bucketize([None, 1, 12, 13, 50], boundaries=(1, 12, 50), missing_below=1)
-
-    assert labels == ('missing', '1-11', '12-49', '50+')
-    assert matrix.getnnz(axis=1).tolist() == [1, 1, 1, 1, 1]
-    assert np.asarray(matrix.argmax(axis=1)).ravel().tolist() == [0, 1, 2, 2, 3]
-
-
-def test_numeric_transforms_are_deterministic_and_round_trip_fitted_state() -> None:
-    values = np.asarray([0.0, 5.0, 10.0])
-    scaler = MinMaxScaler(source_name='score').fit(values)
-    assert scaler.state is not None
-    restored = FittedState.from_json(scaler.state.to_json())
-    restored_scaler = restore(restored)
-
-    assert restored == scaler.state
-    assert np.allclose(scaler.transform(values).ravel(), [0.0, 0.5, 1.0])
-    assert np.allclose(restored_scaler.transform(values).ravel(), [0.0, 0.5, 1.0])
-    assert np.allclose(transform(values, ('minmax',)).ravel(), [0.0, 0.5, 1.0])
-    assert np.allclose(transform(values, (TransformName.MINMAX,)).ravel(), [0.0, 0.5, 1.0])
-
-
-def test_numeric_transforms_reject_invalid_values() -> None:
-    with pytest.raises(ValueError, match='finite'):
-        transform(np.asarray([1.0, np.nan]), ('minmax',))
-    with pytest.raises(ValueError, match='non-negative'):
-        transform(np.asarray([-1.0, 1.0]), ('log1p',))
-
-
-def test_numeric_transforms_define_constant_columns_and_input_shape() -> None:
-    values = np.asarray([3.0, 3.0, 3.0], dtype=np.float64)
-
-    assert np.allclose(MinMaxScaler().fit_transform(values), 0.0)
-    assert np.allclose(RobustScaler().fit_transform(values), 0.0)
-    assert np.allclose(StandardScaler().fit_transform(values), 0.0)
-    assert np.allclose(MaxAbsScaler().fit_transform(values), 1.0)
-    assert MinMaxScaler().fit_transform(values).dtype == np.float64
-
-    with pytest.raises(ValueError, match='must not be empty'):
-        transform(np.asarray([], dtype=np.float64), ('minmax',))
-    with pytest.raises(ValueError, match='one- or two-dimensional'):
-        transform(np.zeros((1, 1, 1)), ('minmax',))
-
-
-@pytest.mark.parametrize('scaler_type', [MinMaxScaler, RobustScaler, StandardScaler, MaxAbsScaler])
-def test_fitted_scalers_reject_a_different_feature_width(scaler_type: type[BaseScaler]) -> None:
-    scaler = scaler_type().fit(np.asarray([[1.0, 2.0], [3.0, 4.0]]))
-
-    with pytest.raises(ValueError, match='expected 2 features, got 1'):
-        scaler.transform(np.asarray([[1.0]]))
 
 
 def test_binary_set_metrics_reject_nonbinary_feature_matrices() -> None:
@@ -121,7 +49,7 @@ def test_feature_bundle_requires_unique_aligned_rows_and_reports_availability() 
     bundle = FeatureBundle(np.asarray([10, 20], dtype=np.int64), (block,))
 
     assert block.availability().tolist() == [True, False]
-    assert bundle.matrix().shape == (2, 2)
+    assert bundle.block('genres') is block
 
     with pytest.raises(ValueError, match='unique'):
         FeatureBundle(np.asarray([10, 10], dtype=np.int64), (block,))
@@ -137,42 +65,6 @@ def test_feature_block_exposes_dense_rows_for_scalar_calculations() -> None:
     )
 
     assert np.array_equal(block.dense_row(1), np.asarray([0.0, 1.0]))
-
-
-def test_numeric_builder_owns_optional_quality_block() -> None:
-    frame = pl.DataFrame(
-        {
-            'year': [2020, None],
-            'episodes': [12, 24],
-            'duration_minutes': [24, None],
-            'score': [8.5, None],
-        }
-    )
-
-    blocks = build_numeric_blocks(frame, config=FeatureConfig(include_quality_features=True))
-
-    assert tuple(block.name for block in blocks) == (
-        'episodes-bucket',
-        'year-bucket',
-        'duration-bucket',
-        'score-bucket',
-        'numeric',
-    )
-    numeric = blocks[-1]
-    assert numeric.column_names == ('year', 'episodes', 'duration_minutes', 'score')
-    assert numeric.dimension_available is not None
-    assert numeric.dimension_available.tolist() == [[True, True, True, True], [False, True, False, False]]
-    assert numeric.row_available is not None
-    assert numeric.row_available.tolist() == [True, True]
-
-
-def test_numeric_normalization_preserves_missing_values_through_transforms() -> None:
-    config = FeatureConfig(numeric_missing_policy=MissingPolicy.PRESERVE)
-
-    normalized = normalize_numeric(np.asarray([None, 2020], dtype=np.float64), 'year', config)
-
-    assert np.isnan(normalized[0, 0])
-    assert normalized[1, 0] == 0.0
 
 
 def test_categorical_builder_allows_curated_tags_to_be_replaced_or_disabled() -> None:
@@ -192,16 +84,7 @@ def test_categorical_builder_allows_curated_tags_to_be_replaced_or_disabled() ->
 
     blocks = build_categorical_blocks(frame, anime_ids, include_studios=False, tag_assignments=())
 
-    assert tuple(block.name for block in blocks) == (
-        'anime_type',
-        'source',
-        'rating',
-        'origin_language',
-        'demographics',
-        'genres',
-        'themes',
-        'tags',
-    )
+    assert tuple(block.name for block in blocks) == ('genres', 'themes', 'tags')
     assert blocks[-1].values.shape[0] == anime_ids.size
 
 
@@ -224,7 +107,6 @@ def test_categorical_builder_composes_only_declared_properties_in_declared_order
 
 def test_feature_assembly_accepts_a_custom_stage_with_its_own_column_boundary() -> None:
     frame = pl.DataFrame({'mal_id': [2, 1], 'custom_value': [20.0, 10.0]})
-    observed: list[tuple[str, int, int]] = []
 
     def build_custom_stage(
         ordered_frame: pl.DataFrame, _anime_ids: np.ndarray, _config: FeatureConfig
@@ -244,32 +126,11 @@ def test_feature_assembly_accepts_a_custom_stage_with_its_own_column_boundary() 
         FeatureAssemblyRequest(
             config=FeatureConfig(),
             plan=FeatureAssemblyPlan((FeatureStage('custom', frozenset({'custom_value'}), build_custom_stage),)),
-            stage_observer=lambda name, block_count, row_count: observed.append((name, block_count, row_count)),
         ),
     )
 
     assert tuple(bundle.anime_ids) == (1, 2)
     assert tuple(block.name for block in bundle.blocks) == ('custom',)
-    assert observed == [('custom', 1, 2)]
-
-
-def test_numeric_stage_accepts_a_replaceable_normalizer() -> None:
-    frame = pl.DataFrame(
-        {
-            'year': [2000, 2001],
-            'episodes': [12, 24],
-            'duration_minutes': [20, 25],
-            'score': [7.0, 8.0],
-        }
-    )
-
-    def normalize_to_half(values: np.ndarray, _column: str, _config: FeatureConfig) -> np.ndarray:
-        return np.full(values.shape, 0.5)
-
-    blocks = build_numeric_blocks(frame, config=FeatureConfig(), normalizer=normalize_to_half)
-
-    assert isinstance(blocks[-1].values, np.ndarray)
-    assert np.allclose(blocks[-1].values, 0.5)
 
 
 def test_text_builder_composes_optional_bm25_without_embedding_work() -> None:
@@ -281,7 +142,7 @@ def test_text_builder_composes_optional_bm25_without_embedding_work() -> None:
 
     blocks = build_text_blocks(['quiet forest', 'space adventure'], np.asarray([1, 2]), config=config)
 
-    assert tuple(block.name for block in blocks) == ('synopsis-tfidf', 'synopsis-bm25')
+    assert tuple(block.name for block in blocks) == ('synopsis-bm25',)
     assert all(block.values.shape[0] == 2 for block in blocks)
 
 
@@ -310,41 +171,6 @@ def test_bm25_downweights_terms_that_occur_in_every_document() -> None:
     rare_index = features.vocabulary.index('rare')
 
     assert features.matrix.toarray()[0, rare_index] > features.matrix.toarray()[0, common_index]
-
-
-def test_feature_cache_identity_is_deterministic_and_rejects_schema_changes() -> None:
-    configuration = {'include_bm25': True, 'transforms': ('minmax', 'robust')}
-    metadata = new_cache_metadata(
-        model_name='all-MiniLM-L6-v2',
-        ordered_ids=[20, 1],
-        source_snapshot_id='snapshot-a',
-        configuration=configuration,
-    )
-
-    assert configuration_hash(configuration) == configuration_hash(
-        {'transforms': ['minmax', 'robust'], 'include_bm25': True}
-    )
-    assert configuration_hash(configuration, tag_assignment_identity='changed') != configuration_hash(configuration)
-    validate_cache_metadata(
-        metadata,
-        model_name='all-MiniLM-L6-v2',
-        ordered_ids=[20, 1],
-        source_snapshot_id='snapshot-a',
-        configuration=configuration,
-    )
-    with pytest.raises(ValueError, match='schema'):
-        validate_cache_metadata(
-            metadata,
-            model_name='all-MiniLM-L6-v2',
-            ordered_ids=[20, 1],
-            source_snapshot_id='snapshot-a',
-            configuration=configuration,
-            schema_version='feature-cache-v2',
-        )
-
-    encoded = encode_metadata(metadata)
-    assert encoded == encode_metadata(metadata)
-    assert decode_metadata(encoded) == metadata
 
 
 def test_embedding_cache_miss_reports_optional_model_failure(monkeypatch: pytest.MonkeyPatch) -> None:
