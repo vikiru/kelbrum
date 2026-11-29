@@ -25,13 +25,6 @@ class RelationType(StrEnum):
     SUMMARY = 'Summary'
 
 
-class RelationshipScope(StrEnum):
-    """Relationship scopes exposed to callers querying graph entries."""
-
-    STORY = 'story'
-    FRANCHISE = 'franchise'
-
-
 class IdentityIntent(StrEnum):
     DISTINCT = 'distinct'
     IDENTITY_EQUIVALENT = 'identity-equivalent'

@@ -9,28 +9,6 @@ import orjson
 from graph.contracts import EdgeAssertion, GraphRelation, IdentityEquivalenceAssertion
 
 
-def render_graph(
-    identity_by_id: Mapping[int, int],
-    members_by_id: Mapping[int, frozenset[int]],
-    relations_by_id: Mapping[int, Sequence[GraphRelation]],
-    anime_id: int | None = None,
-) -> str:
-    """Render one node or the complete graph for bounded diagnostics."""
-    ids = (anime_id,) if anime_id is not None else tuple(sorted(identity_by_id))
-    lines: list[str] = []
-    for current_id in ids:
-        relations = (
-            ', '.join(f'{relation.target_id} [{relation.relation}]' for relation in relations_by_id.get(current_id, ()))
-            or 'none'
-        )
-        members = ', '.join(str(member) for member in sorted(members_by_id.get(current_id, {current_id})))
-        lines.append(
-            f'{current_id} → recommendation entity {identity_by_id.get(current_id, current_id)}; '
-            f'identity members {{{members}}}; relations: {relations}'
-        )
-    return '\n'.join(lines)
-
-
 def graph_fingerprint(
     identity_by_id: Mapping[int, int],
     identity_members_by_id: Mapping[int, frozenset[int]],

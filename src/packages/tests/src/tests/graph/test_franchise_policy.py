@@ -12,5 +12,9 @@ def test_franchise_membership_can_span_separate_story_families() -> None:
 
     assert index.same_story_exclusions(1) == frozenset({1})
     assert index.same_story_exclusions(2) == frozenset({2, 3})
-    assert index.franchise_for(1) == frozenset({1, 2, 3})
-    assert index.franchise_for(3) == frozenset({1, 2, 3})
+    assert index.franchise_members(1) == frozenset({1, 2, 3})
+    assert index.franchise_members(3) == frozenset({1, 2, 3})
+    assert index.franchise_id(1) == 1
+    assert index.franchise_id(3) == 1
+    assert index.same_franchise(1, 3) is True
+    assert index.franchise_storylines(1) == ((1,), (2, 3))
