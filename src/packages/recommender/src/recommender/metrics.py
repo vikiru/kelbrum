@@ -166,36 +166,40 @@ def build_weighted_csr(
     weight_map: Mapping[str, float] | None = None,
 ) -> WeightedCsrIndex:
     """Build a row-aligned CSR matrix of curated label weights and per-row totals."""
-    vocab: dict[str, int] = {}
-    indptr = [0]
-    indices: list[int] = []
-    data: list[float] = []
+    column_by_label: dict[str, int] = {}
+    row_offsets = [0]
+    column_indices: list[int] = []
+    sqrt_weights: list[float] = []
     row_totals = np.zeros(len(label_lists), dtype=np.float64)
     get_weight = weight_map.get if weight_map is not None else None
     for row_index, labels in enumerate(label_lists):
-        seen: set[int] = set()
-        total = 0.0
+        seen_columns: set[int] = set()
+        row_total = 0.0
         for label in labels:
             label_weight = float(get_weight(label, 1.0)) if get_weight is not None else 1.0
             if label_weight <= 0.0:
                 continue
-            col = vocab.get(label)
-            if col is None:
-                col = len(vocab)
-                vocab[label] = col
-            if col not in seen:
-                seen.add(col)
-                indices.append(col)
+            column_index = column_by_label.get(label)
+            if column_index is None:
+                column_index = len(column_by_label)
+                column_by_label[label] = column_index
+            if column_index not in seen_columns:
+                seen_columns.add(column_index)
+                column_indices.append(column_index)
                 # Store sqrt(w) so W @ W.T yields sum(w) rather than sum(w^2).
-                data.append(sqrt(label_weight))
-                total += label_weight
-        row_totals[row_index] = total
-        indptr.append(len(indices))
+                sqrt_weights.append(sqrt(label_weight))
+                row_total += label_weight
+        row_totals[row_index] = row_total
+        row_offsets.append(len(column_indices))
     weighted_matrix = csr_matrix(
-        (np.array(data, dtype=np.float64), np.array(indices, dtype=np.int32), np.array(indptr, dtype=np.int32)),
-        shape=(len(label_lists), len(vocab)),
+        (
+            np.array(sqrt_weights, dtype=np.float64),
+            np.array(column_indices, dtype=np.int32),
+            np.array(row_offsets, dtype=np.int32),
+        ),
+        shape=(len(label_lists), len(column_by_label)),
     )
-    return WeightedCsrIndex(weighted_matrix, vocab, row_totals)
+    return WeightedCsrIndex(weighted_matrix, column_by_label, row_totals)
 
 
 def _manhattan_score(left: NDArray[np.floating], right: NDArray[np.floating]) -> float:

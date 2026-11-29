@@ -12,24 +12,26 @@ def one_hot(values: Sequence[str | None]) -> tuple[csr_matrix, tuple[str, ...]]:
     if not values:
         return csr_matrix((0, 0), dtype=np.float32), ()
     cleaned = [_clean_value(value) for value in values]
-    vocab = tuple(sorted({value for value in cleaned if value}))
-    if not vocab:
+    labels = tuple(sorted({value for value in cleaned if value}))
+    if not labels:
         return csr_matrix((len(values), 0), dtype=np.float32), ()
-    col_by_label = {label: index for index, label in enumerate(vocab)}
+    column_by_label = {label: index for index, label in enumerate(labels)}
     row_indices: list[int] = []
-    col_indices: list[int] = []
+    column_indices: list[int] = []
     for row_index, label in enumerate(cleaned):
-        col = col_by_label.get(label)
-        if col is not None:
+        column_index = column_by_label.get(label)
+        if column_index is not None:
             row_indices.append(row_index)
-            col_indices.append(col)
-    data = np.ones(len(row_indices), dtype=np.float32)
-    matrix = csr_matrix((data, (row_indices, col_indices)), shape=(len(values), len(vocab)), dtype=np.float32)
-    return matrix, vocab
+            column_indices.append(column_index)
+    indicator_values = np.ones(len(row_indices), dtype=np.float32)
+    matrix = csr_matrix(
+        (indicator_values, (row_indices, column_indices)), shape=(len(values), len(labels)), dtype=np.float32
+    )
+    return matrix, labels
 
 
 def multi_hot(values: Iterable[Iterable[str | None] | None]) -> tuple[csr_matrix, tuple[str, ...]]:
-    """Encode deterministic set membership as a sparse binary matrix."""
+    """Encode set membership with one row per input and columns in sorted label order."""
     rows = [clean_labels(row) for row in values]
     encoder = MultiLabelBinarizer(sparse_output=True)
     matrix = csr_matrix(encoder.fit_transform(rows), dtype=np.float32)
@@ -44,6 +46,7 @@ def clean_labels(values: Iterable[str | None] | None) -> tuple[str, ...]:
 
 
 def _clean_value(value: str | None) -> str:
-    if not value or value.strip().lower() in {'unknown', 'n/a', 'not available'}:
+    label = (value or '').strip()
+    if label.lower() in {'unknown', 'n/a', 'not available'}:
         return ''
-    return value.strip()
+    return label

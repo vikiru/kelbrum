@@ -46,7 +46,7 @@ def build_story_line_index(
     manual_edge_policies: Sequence[ManualEdgePolicy] = (),
     node_by_id: Mapping[int, GraphNode] | None = None,
 ) -> tuple[dict[int, int], dict[int, frozenset[int]]]:
-    """Compute directed story line entrypoints and their member sets."""
+    """Return the entrypoint for each member and the member set for each entrypoint."""
     manual_direct_continuations = {
         (policy.source_id, policy.target_id)
         for policy in manual_edge_policies
@@ -67,6 +67,7 @@ def build_story_line_index(
         ):
             continue
         pair = (assertion.source_id, assertion.target_id)
+        # A curated continuation fixes the direction for both views of this pair.
         if frozenset(pair) in manual_undirected_continuations:
             if pair in manual_direct_continuations:
                 continuation_edges.add(pair)

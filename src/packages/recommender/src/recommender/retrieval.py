@@ -51,6 +51,8 @@ def _rank_weighted(
 
 
 class BatchRanker(Protocol):
+    """Rank candidates for multiple source rows in one request."""
+
     def rank_many(
         self,
         source_indices: Sequence[int],
@@ -61,6 +63,8 @@ class BatchRanker(Protocol):
 
 
 class StreamingRanker(Protocol):
+    """Rank candidates while processing the candidate catalogue in bounded batches."""
+
     def rank_many_streaming(
         self,
         path: str,
@@ -369,13 +373,15 @@ class RetrievalEngine:
         if anime_ids is None:
             raise ValueError('graph-aware retrieval requires the synopsis catalogue ID alignment')
         exclusions: list[frozenset[int]] = []
-        for i, source_index in enumerate(source_indices):
+        for source_position, source_index in enumerate(source_indices):
             same_story = (
                 self._relationship_index.same_story_exclusions(int(anime_ids[source_index]))
                 if self._relationship_index is not None
                 else frozenset()
             )
-            ineligible = ineligible_ids_by_source[i] if ineligible_ids_by_source is not None else frozenset()
+            ineligible = (
+                ineligible_ids_by_source[source_position] if ineligible_ids_by_source is not None else frozenset()
+            )
             exclusions.append(frozenset(same_story | ineligible))
         return tuple(exclusions)
 

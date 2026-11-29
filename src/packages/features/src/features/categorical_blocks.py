@@ -15,6 +15,8 @@ from normalization.encoders import multi_hot, one_hot
 
 
 class CategoricalEncoding(StrEnum):
+    """Choose whether each row can activate one label or several labels."""
+
     ONE_HOT = 'one-hot'
     MULTI_HOT = 'multi-hot'
 

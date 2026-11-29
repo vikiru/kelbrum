@@ -26,11 +26,15 @@ class RelationType(StrEnum):
 
 
 class IdentityIntent(StrEnum):
+    """Determine whether two catalogue entries share one recommendation identity."""
+
     DISTINCT = 'distinct'
     IDENTITY_EQUIVALENT = 'identity-equivalent'
 
 
 class SameStoryIntent(StrEnum):
+    """Describe how an edge should affect storyline membership and exclusions."""
+
     CONTINUATION = 'continuation'
     SAME_STORY_LINK = 'same-story-link'
     PAIRWISE_EXCLUSION = 'pairwise-exclusion'
@@ -39,6 +43,8 @@ class SameStoryIntent(StrEnum):
 
 
 class TraversalMode(StrEnum):
+    """Control whether an edge can extend a walk or only affect its endpoints."""
+
     TRANSITIVE = 'transitive'
     ENDPOINT_ONLY = 'endpoint-only'
     NONE = 'none'
@@ -60,6 +66,8 @@ class EdgeAssertion(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 class IdentityEquivalenceAssertion(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Record a pair of equivalent catalogue IDs with the grounds for merging them."""
+
     source_id: int
     target_id: int
     rationale: str

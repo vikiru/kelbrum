@@ -225,7 +225,7 @@ def _apply_entrypoint_coherence_damping(
         parsed_themes_by_id.get(entity_id, frozenset())
         if parsed_themes_by_id is not None
         else frozenset(
-            parsed for raw in themes_by_id.get(entity_id, ()) if (parsed := safe_parse_theme(raw)) is not None
+            theme for label in themes_by_id.get(entity_id, ()) if (theme := safe_parse_theme(label)) is not None
         )
     )
     entrypoint_tags = (

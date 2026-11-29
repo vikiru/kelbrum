@@ -50,7 +50,7 @@ def write_metadata_chunks(
 
 
 def write_filter_index(records: Sequence[CanonicalAnime], *, output_dir: Path) -> Path:
-    """Write aligned numeric arrays and categorical ID postings for frontend filters."""
+    """Write numeric values in ID order and categorical lists of matching MAL IDs."""
     numeric: dict[str, list[object]] = {field: [] for field in FILTER_NUMERIC_FIELDS}
     categorical: dict[str, dict[str, list[int]]] = {field: {} for field in FILTER_CATEGORICAL_FIELDS}
     ordered_records = sorted(records, key=_canonical_id)

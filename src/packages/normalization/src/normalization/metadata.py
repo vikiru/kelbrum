@@ -4,6 +4,8 @@ from enum import StrEnum
 
 
 class MetadataState(StrEnum):
+    """Distinguish missing evidence from evidence that a property is absent or present."""
+
     UNKNOWN = 'UNKNOWN'
     OBSERVED_ABSENT = 'OBSERVED_ABSENT'
     OBSERVED = 'OBSERVED'

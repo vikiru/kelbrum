@@ -27,6 +27,8 @@ from processing.synopsis import feature_synopsis
 
 
 class ProcessingResult(msgspec.Struct, frozen=True):
+    """Pair canonical catalogue records with eligibility and duplicate-ID diagnostics."""
+
     records: tuple[CanonicalAnime, ...]
     audit: EligibilityAudit
     duplicate_ids: tuple[int, ...]

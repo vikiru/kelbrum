@@ -139,7 +139,7 @@ class AffinityPathIndex:
                 continue
             valid_ids = self._anime_ids_array[valid_indices]
             order = np.lexsort((valid_ids, -valid_scores))[:limit]
-            output.append(tuple((int(valid_ids[idx]), float(valid_scores[idx])) for idx in order))
+            output.append(tuple((int(valid_ids[position]), float(valid_scores[position])) for position in order))
         return tuple(output)
 
     def _rank_many_compatible(
@@ -168,7 +168,7 @@ class AffinityPathIndex:
             valid_scores = row_scores[valid_indices]
             valid_ids = self._anime_ids_array[valid_indices]
             order = np.lexsort((valid_ids, -valid_scores))[:limit]
-            output.append(tuple((int(valid_ids[idx]), float(valid_scores[idx])) for idx in order))
+            output.append(tuple((int(valid_ids[position]), float(valid_scores[position])) for position in order))
         return tuple(output)
 
     def _compatible_values(self, source_value: str) -> Iterable[str]:

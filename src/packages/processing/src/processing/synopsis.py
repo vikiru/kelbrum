@@ -30,13 +30,13 @@ def feature_synopsis(value: str | None) -> str | None:
     """Remove known metadata and promotional boilerplate from model input only."""
     if not value:
         return None
-    lines = []
+    narrative_lines = []
     for line in value.splitlines():
         cleaned = _ATTRIBUTION.sub('', line)
         cleaned = _SOURCE_CITATION.sub('', cleaned)
         cleaned = _URL.sub('', cleaned).strip()
         if not cleaned or _SOURCE_LINE.match(cleaned) or _WIKIPEDIA_LINE.match(cleaned):
             continue
-        lines.append(cleaned)
-    cleaned = _WHITESPACE.sub(' ', ' '.join(lines)).strip()
-    return cleaned or None
+        narrative_lines.append(cleaned)
+    synopsis = _WHITESPACE.sub(' ', ' '.join(narrative_lines)).strip()
+    return synopsis or None

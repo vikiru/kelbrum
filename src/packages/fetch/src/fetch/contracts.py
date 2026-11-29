@@ -111,6 +111,11 @@ class TitleVariant(msgspec.Struct, frozen=True):
 
 
 class TenraiAnimeEntry(msgspec.Struct, frozen=True, forbid_unknown_fields=False):
+    """Decode a Tenrai record using defaults for omitted metadata.
+
+    Unknown upstream fields are ignored.
+    """
+
     mal_id: int
     title: str
     titles: list[TitleVariant] = msgspec.field(default_factory=list)

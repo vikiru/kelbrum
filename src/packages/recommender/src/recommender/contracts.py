@@ -8,6 +8,7 @@ MAX_RECOMMENDATIONS = 100
 class RecommendationItem(msgspec.Struct, frozen=True):
     anime_id: int
     score: float
+    # Each pair contains a scoring component name and its value.
     contributions: tuple[tuple[str, float], ...]
 
 

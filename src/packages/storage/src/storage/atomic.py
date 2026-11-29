@@ -12,7 +12,7 @@ _log = logging.getLogger(__name__)
 def write_atomic(path: Path, writer: Callable[[Path], object]) -> None:
     """Write a temporary sibling, flush it, then replace the destination."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Bound prefix length so mkstemp never exceeds filesystem NAME_MAX (255 bytes).
+    # Leave room for the random portion of the temporary name.
     descriptor, temporary_name = tempfile.mkstemp(prefix=f'.{path.name[:48]}.', suffix=path.suffix, dir=path.parent)
     os.close(descriptor)
     temporary_path = Path(temporary_name)
@@ -32,6 +32,7 @@ def write_atomic(path: Path, writer: Callable[[Path], object]) -> None:
 
 
 def _fsync_directory(directory: Path) -> None:
+    """Flush the replacement directory entry where directory fsync is supported."""
     try:
         dir_fd = os.open(directory, os.O_RDONLY)
     except OSError as error:

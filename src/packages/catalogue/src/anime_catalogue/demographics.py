@@ -45,8 +45,8 @@ RATING_CLASS_TO_LEVEL: Final[dict[RatingClass, ContentSeverityLevel]] = {
 
 NEUTRAL_DEMOGRAPHIC_AFFINITY: Final[float] = 1.0
 
-# Piecewise demographic tie-breaker matrix: rewards same/adjacent cohorts gently
-# without penalizing cross-magazine pairs (e.g. Seinen PG-13 <-> Shounen PG-13).
+# Rows describe the anchor cohort and columns describe the candidate cohort.
+# Values above 1 boost the candidate and values below 1 reduce its score.
 DEMOGRAPHIC_AFFINITY: Final[dict[Demographic, dict[Demographic, float]]] = {
     Demographic.SHOUJO: {
         Demographic.SHOUJO: 1.03,
@@ -96,7 +96,7 @@ def parse_demographic(value: str | None) -> Demographic:
 
 
 def get_content_severity_level(rating_str: str) -> ContentSeverityLevel:
-    """Map a raw age-rating string to its ordinal ContentSeverityLevel."""
+    """Map a raw age rating to its severity, defaulting to teen for unknown values."""
     return RATING_CLASS_TO_LEVEL.get(normalize_rating(rating_str), ContentSeverityLevel.LEVEL_2_TEEN)
 
 

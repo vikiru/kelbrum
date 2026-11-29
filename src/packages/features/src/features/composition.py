@@ -12,6 +12,7 @@ from features.config import FeatureConfig
 from features.tags import TagAssignment
 from features.text_blocks import build_text_blocks
 
+# Matrix row i must correspond to anime_ids[i] in every returned block.
 FeatureStageBuilder = Callable[[pl.DataFrame, np.ndarray, FeatureConfig], tuple[FeatureBlock, ...]]
 
 
@@ -69,10 +70,10 @@ def default_feature_stages(
     include_studios: bool = False,
 ) -> tuple[FeatureStage, ...]:
     """Return the default stages in their stable production order."""
-    props = tuple(categorical_properties) if categorical_properties is not None else None
+    properties = tuple(categorical_properties) if categorical_properties is not None else None
     categorical_required = (
-        frozenset(prop.source_column for prop in props if prop.source_column is not None)
-        if props is not None
+        frozenset(prop.source_column for prop in properties if prop.source_column is not None)
+        if properties is not None
         else frozenset({'genres', 'themes', 'studios'} if include_studios else {'genres', 'themes'})
     )
     return (
@@ -84,7 +85,7 @@ def default_feature_stages(
                 anime_ids,
                 include_studios=config.include_studios,
                 tag_assignments=tag_assignments,
-                properties=props,
+                properties=properties,
             ),
         ),
         FeatureStage(

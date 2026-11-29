@@ -47,7 +47,7 @@ class CategoricalPathIndex:
         unique_labels = sorted(
             {label for row in self._values for label in row if weights is None or weights.get(label, 1.0) > 0.0}
         )
-        self._label_to_col = {label: col for col, label in enumerate(unique_labels)}
+        self._label_to_col = {label: column_index for column_index, label in enumerate(unique_labels)}
         num_rows = len(self._values)
         num_cols = len(unique_labels)
 
@@ -58,11 +58,11 @@ class CategoricalPathIndex:
 
             for row_index, row in enumerate(self._values):
                 for label in row:
-                    col = self._label_to_col.get(label)
-                    if col is None:
+                    column_index = self._label_to_col.get(label)
+                    if column_index is None:
                         continue
                     row_indices.append(row_index)
-                    col_indices.append(col)
+                    col_indices.append(column_index)
                     weight = weights.get(label, 1.0) if weights is not None else 1.0
                     data_values.append(weight)
 
@@ -171,8 +171,8 @@ class CategoricalPathIndex:
             ranked_indices = positive_candidates[selected_positions]
             output.append(
                 tuple(
-                    (int(self._anime_ids[idx]), float(positive_scores[pos]))
-                    for pos, idx in zip(selected_positions, ranked_indices, strict=True)
+                    (int(self._anime_ids[candidate_index]), float(positive_scores[score_position]))
+                    for score_position, candidate_index in zip(selected_positions, ranked_indices, strict=True)
                 )
             )
 
