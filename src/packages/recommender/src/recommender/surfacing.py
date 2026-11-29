@@ -1,6 +1,6 @@
 """Conservative variable-length display policy for ranked recommendations."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from math import isfinite
 from typing import ClassVar
 
@@ -93,6 +93,26 @@ class SurfacingPolicy(msgspec.Struct, frozen=True):
         else:
             canonical_candidates.sort(key=lambda item: item.score, reverse=True)
 
+        return self.select_in_order(
+            canonical_candidates,
+            franchise_by_id=franchise_by_id,
+            franchise_id_by_id=franchise_id_by_id,
+            same_story_exclusions_by_id=same_story_exclusions_by_id,
+            source_anime_id=source_anime_id,
+        )
+
+    def select_in_order(
+        self,
+        candidates: Iterable[RawRecommendation],
+        *,
+        franchise_by_id: Mapping[int, frozenset[int]] | None = None,
+        franchise_id_by_id: Mapping[int, int] | None = None,
+        same_story_exclusions_by_id: Mapping[int, frozenset[int]] | None = None,
+        source_anime_id: int | None = None,
+        limit: int | None = None,
+    ) -> tuple[RawRecommendation, ...]:
+        """Apply display rules to resolved candidates in the supplied priority order."""
+        maximum_results = self.maximum_results if limit is None else min(limit, self.maximum_results)
         surfaced: list[RawRecommendation] = []
         surfaced_ids: set[int] = set()
         blocked_ids: set[int] = set()
@@ -100,10 +120,12 @@ class SurfacingPolicy(msgspec.Struct, frozen=True):
             blocked_ids.update(same_story_exclusions_by_id.get(source_anime_id, frozenset()))
         franchise_counts: dict[int, int] = {}
 
-        for item in canonical_candidates:
-            if len(surfaced) >= self.maximum_results:
+        for item in candidates:
+            if len(surfaced) >= maximum_results:
                 break
-            if item.anime_id in blocked_ids:
+            if not isfinite(item.score) or item.score < self.minimum_score:
+                continue
+            if item.anime_id in blocked_ids or item.anime_id in surfaced_ids:
                 continue
 
             fid = _resolve_franchise_id(item.anime_id, franchise_id_by_id, franchise_by_id)
