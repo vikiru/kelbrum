@@ -420,8 +420,8 @@ class Recommender:
         same_story_exclusions = (
             rel_index.exclusions_by_id.get(source_anime_id, frozenset()) if rel_index else frozenset()
         )
-        entrypoint_by_id = rel_index.story_line_entrypoint_by_id if rel_index else {}
-        franchise_id_by_id = rel_index.franchise_id_by_id if rel_index else {}
+        entrypoint_by_id: Mapping[int, int] = rel_index.story_line_entrypoint_by_id if rel_index else {}
+        franchise_id_by_id: Mapping[int, int] = rel_index.franchise_id_by_id if rel_index else {}
         source_franchise_id = franchise_id_by_id.get(source_anime_id)
 
         seen_ids: set[int] = {source_anime_id, *(item.anime_id for item in surfaced_items)}
