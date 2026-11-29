@@ -1,15 +1,15 @@
 """Curated origin-language overrides for ambiguous catalogue records."""
 
 import csv
-import logging
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 
-from config.manual_data import MANUAL_ORIGIN_LANGUAGE_CSV_PATH
+from config.logger import bind_logger
+from config.manual_data import MANUAL_ORIGIN_LANGUAGE_CSV_PATH, manual_origin_language_csv_path
 from normalization.metadata import OriginLanguage
 
-logger = logging.getLogger(__name__)
+logger = bind_logger(package='processing', stage='origin_language')
 
 ORIGIN_LANGUAGE_OVERRIDES_VERSION = 'origin-language-overrides-v1'
 
@@ -44,12 +44,12 @@ def load_manual_origin_languages(path: Path = MANUAL_ORIGIN_LANGUAGE_CSV_PATH) -
     languages = dict(_BUILTIN_MANUAL_ORIGIN_LANGUAGES)
     if not path.is_file():
         logger.warning(
-            'Manual csv files were not found (%s). Continuing without them, '
+            'Manual csv files were not found ({}). Continuing without them, '
             'this may greatly affect recommendation quality',
             path,
         )
         return languages
-    logger.info('Loading manual csv file: %s', path)
+    logger.info('Loading manual csv file: {}', path)
     with path.open(newline='', encoding='utf-8-sig') as source:
         reader = csv.DictReader(source)
         if not {'anime_id', 'language'}.issubset(reader.fieldnames or ()):
@@ -74,7 +74,16 @@ def load_manual_origin_languages(path: Path = MANUAL_ORIGIN_LANGUAGE_CSV_PATH) -
     return languages
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=4)
+def _cached_manual_origin_languages(resolved_path: Path, mtime_ns: int, size: int) -> dict[int, OriginLanguage]:
+    del mtime_ns, size
+    return load_manual_origin_languages(resolved_path)
+
+
 def get_manual_origin_languages() -> dict[int, OriginLanguage]:
-    """Lazily load and cache the default manual origin-language overrides."""
-    return load_manual_origin_languages()
+    """Lazily load and cache the default manual origin-language overrides (keyed by file mtime/size)."""
+    path = manual_origin_language_csv_path()
+    if not path.is_file():
+        return dict(_BUILTIN_MANUAL_ORIGIN_LANGUAGES)
+    stat = path.stat()
+    return _cached_manual_origin_languages(path.resolve(), stat.st_mtime_ns, stat.st_size)

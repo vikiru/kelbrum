@@ -7,12 +7,10 @@ from pathlib import Path
 
 import msgspec
 
-from anime_catalogue.taxonomy import parse_genre, parse_theme
+from anime_catalogue.taxonomy import parse_genre, parse_theme, safe_parse_genre, safe_parse_theme
 from config import derive_payload_identity
-from config.manual_data import MANUAL_GENRE_THEME_CORRECTIONS_CSV_PATH
-from processing.excluded_ids import EXCLUDED_IDS
-
-MANUAL_GENRE_THEME_CSV_PATH = MANUAL_GENRE_THEME_CORRECTIONS_CSV_PATH
+from config.manual_data import MANUAL_GENRE_THEME_CORRECTIONS_CSV_PATH, manual_genre_theme_corrections_csv_path
+from processing.excluded_ids import get_excluded_ids
 
 
 class ThemeCorrection(msgspec.Struct, frozen=True):
@@ -270,16 +268,21 @@ _THEME_CORRECTION_DATA: tuple[tuple[tuple[int, ...], tuple[str, ...]], ...] = (
 
 
 def load_manual_theme_corrections(
-    path: Path = MANUAL_GENRE_THEME_CSV_PATH,
+    path: Path = MANUAL_GENRE_THEME_CORRECTIONS_CSV_PATH,
 ) -> tuple[ThemeCorrection, ...]:
     theme_dict: dict[str, set[int]] = defaultdict(set)
     genre_dict: dict[str, set[int]] = defaultdict(set)
-    for anime_ids, themes in _THEME_CORRECTION_DATA:
-        valid_ids = [anime_id for anime_id in anime_ids if anime_id not in EXCLUDED_IDS]
+    excluded_ids = get_excluded_ids()
+    for anime_ids, labels in _THEME_CORRECTION_DATA:
+        valid_ids = [anime_id for anime_id in anime_ids if anime_id not in excluded_ids]
         if not valid_ids:
             continue
-        for theme in themes:
-            theme_dict[parse_theme(theme).value].update(valid_ids)
+        for label in labels:
+            parsed_theme = safe_parse_theme(label)
+            if parsed_theme is not None:
+                theme_dict[parsed_theme.value].update(valid_ids)
+            else:
+                genre_dict[parse_genre(label).value].update(valid_ids)
 
     if path.is_file():
         with path.open(newline='', encoding='utf-8-sig') as source:
@@ -302,16 +305,30 @@ def load_manual_theme_corrections(
                     raise ValueError(f'invalid source id on theme correction row {reader.line_num}: {path}') from error
                 if anime_id <= 0:
                     raise ValueError(f'invalid source id on theme correction row {reader.line_num}: {path}')
-                if anime_id in EXCLUDED_IDS:
+                if anime_id in excluded_ids:
                     continue
                 for label in (row.get('manual_genres') or '').split(','):
                     clean_label = label.strip()
-                    if clean_label:
-                        genre_dict[parse_genre(clean_label).value].add(anime_id)
+                    if not clean_label:
+                        continue
+                    parsed_genre = safe_parse_genre(clean_label)
+                    if parsed_genre is not None:
+                        genre_dict[parsed_genre.value].add(anime_id)
+                    elif (parsed_theme := safe_parse_theme(clean_label)) is not None:
+                        theme_dict[parsed_theme.value].add(anime_id)
+                    else:
+                        parse_genre(clean_label)
                 for label in (row.get('manual_themes') or '').split(','):
                     clean_label = label.strip()
-                    if clean_label:
-                        theme_dict[parse_theme(clean_label).value].add(anime_id)
+                    if not clean_label:
+                        continue
+                    parsed_theme = safe_parse_theme(clean_label)
+                    if parsed_theme is not None:
+                        theme_dict[parsed_theme.value].add(anime_id)
+                    elif (parsed_genre := safe_parse_genre(clean_label)) is not None:
+                        genre_dict[parsed_genre.value].add(anime_id)
+                    else:
+                        parse_theme(clean_label)
 
     theme_corrections = tuple(
         ThemeCorrection(anime_ids=tuple(sorted(anime_ids)), themes=(theme,))
@@ -326,13 +343,26 @@ def load_manual_theme_corrections(
     return (*theme_corrections, *genre_corrections)
 
 
-@lru_cache(maxsize=1)
-def get_theme_correction_registry() -> ThemeCorrectionRegistry:
-    """Lazily load and cache the validated theme-correction registry."""
+@lru_cache(maxsize=4)
+def _cached_theme_correction_registry(
+    csv_key: tuple[Path, int, int] | None,
+    excluded_ids_key: frozenset[int],
+) -> ThemeCorrectionRegistry:
+    del excluded_ids_key
     return ThemeCorrectionRegistry(
         THEME_CORRECTIONS_VERSION,
-        load_manual_theme_corrections(),
+        load_manual_theme_corrections(csv_key[0]) if csv_key is not None else load_manual_theme_corrections(),
     )
+
+
+def get_theme_correction_registry() -> ThemeCorrectionRegistry:
+    """Lazily load and cache the validated theme-correction registry (invalidated on CSV/exclusion edits)."""
+    csv_path = manual_genre_theme_corrections_csv_path()
+    csv_key: tuple[Path, int, int] | None = None
+    if csv_path.is_file():
+        stat = csv_path.stat()
+        csv_key = (csv_path.resolve(), stat.st_mtime_ns, stat.st_size)
+    return _cached_theme_correction_registry(csv_key, get_excluded_ids())
 
 
 def get_manual_theme_additions() -> tuple[ThemeCorrection, ...]:
@@ -340,7 +370,6 @@ def get_manual_theme_additions() -> tuple[ThemeCorrection, ...]:
     return get_theme_correction_registry().corrections
 
 
-@lru_cache(maxsize=1)
 def theme_correction_registry_identity() -> str:
-    """Return the cached identity of processing theme corrections."""
+    """Return the identity of processing theme corrections."""
     return get_theme_correction_registry().identity()

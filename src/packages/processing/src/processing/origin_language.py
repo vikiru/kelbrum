@@ -48,12 +48,15 @@ def _relation_evidence(entry: TenraiAnimeEntry) -> list[OriginEvidence]:
     for relation in entry.relations:
         for target in relation.entry:
             name = target.name or ''
-            media_type = (target.media_type or target.type or '').casefold()
-            if media_type == RelationMediaType.MANHWA:
+            # Jikan sets target.type='manga' for all printed works (manga, manhwa, manhua, light novels),
+            # so only treat 'manga' as Japanese when explicit media_type distinguishes it.
+            explicit_media = (target.media_type or '').casefold()
+            fallback_type = (target.type or '').casefold()
+            if explicit_media == RelationMediaType.MANHWA or fallback_type == RelationMediaType.MANHWA:
                 evidence.append(OriginEvidence(OriginLanguage.KOREAN, 'relation', name, 1.0))
-            elif media_type == RelationMediaType.MANHUA:
+            elif explicit_media == RelationMediaType.MANHUA or fallback_type == RelationMediaType.MANHUA:
                 evidence.append(OriginEvidence(OriginLanguage.CHINESE, 'relation', name, 1.0))
-            elif media_type == RelationMediaType.MANGA:
+            elif explicit_media == RelationMediaType.MANGA:
                 evidence.append(OriginEvidence(OriginLanguage.JAPANESE, 'relation', name, 1.0))
     return evidence
 
@@ -74,7 +77,7 @@ def _summarize_evidence(evidence: list[OriginEvidence]) -> OriginLanguageFeature
     totals: dict[OriginLanguage, float] = {}
     for item in evidence:
         totals[item.language] = totals.get(item.language, 0.0) + item.weight
-    language = max(totals, key=totals.__getitem__)
+    language = max(totals, key=lambda lang: (totals[lang], lang.value))
     total = totals[language]
     confidence = min(total / 1.5, 1.0)
     return OriginLanguageFeature(language, confidence, tuple(evidence))
