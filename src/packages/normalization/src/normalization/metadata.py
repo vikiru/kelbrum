@@ -15,38 +15,10 @@ class AnimeType(StrEnum):
     TV = 'TV'
 
 
-class AnimeSource(StrEnum):
-    FOUR_KOMA_MANGA = '4-koma manga'
-    BOOK = 'Book'
-    CARD_GAME = 'Card game'
-    GAME = 'Game'
-    LIGHT_NOVEL = 'Light novel'
-    MANGA = 'Manga'
-    MIXED_MEDIA = 'Mixed media'
-    MUSIC = 'Music'
-    NOVEL = 'Novel'
-    ORIGINAL = 'Original'
-    OTHER = 'Other'
-    PICTURE_BOOK = 'Picture book'
-    RADIO = 'Radio'
-    UNKNOWN = 'Unknown'
-    VISUAL_NOVEL = 'Visual novel'
-    WEB_MANGA = 'Web manga'
-    WEB_NOVEL = 'Web novel'
-
-
 class RelationMediaType(StrEnum):
     MANGA = 'manga'
     MANHWA = 'manhwa'
     MANHUA = 'manhua'
-
-
-class AiringSeason(StrEnum):
-    WINTER = 'winter'
-    SPRING = 'spring'
-    SUMMER = 'summer'
-    FALL = 'fall'
-    UNKNOWN = 'unknown'
 
 
 class OriginLanguage(StrEnum):

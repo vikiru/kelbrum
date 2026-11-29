@@ -1,22 +1,31 @@
 """Reusable categorical and bucket normalization transforms."""
 
-import math
 from collections.abc import Iterable, Sequence
 
 import numpy as np
 from scipy.sparse import csr_matrix
-from sklearn.preprocessing import MultiLabelBinarizer, OneHotEncoder
+from sklearn.preprocessing import MultiLabelBinarizer
 
 
 def one_hot(values: Sequence[str | None]) -> tuple[csr_matrix, tuple[str, ...]]:
-    """Encode one categorical value per row with stable unknown handling."""
+    """Encode one categorical value per row, leaving missing/unknown values as all-zero rows."""
     if not values:
         return csr_matrix((0, 0), dtype=np.float32), ()
-    clean = np.asarray([_clean_value(value) for value in values], dtype=object).reshape(-1, 1)
-    encoder = OneHotEncoder(handle_unknown='ignore', sparse_output=True, dtype=np.float32)
-    matrix = encoder.fit_transform(clean)
-    names = tuple(str(name) for name in np.asarray(encoder.categories_[0]).tolist())
-    return csr_matrix(matrix), names
+    cleaned = [_clean_value(value) for value in values]
+    vocab = tuple(sorted({value for value in cleaned if value}))
+    if not vocab:
+        return csr_matrix((len(values), 0), dtype=np.float32), ()
+    col_by_label = {label: index for index, label in enumerate(vocab)}
+    row_indices: list[int] = []
+    col_indices: list[int] = []
+    for row_index, label in enumerate(cleaned):
+        col = col_by_label.get(label)
+        if col is not None:
+            row_indices.append(row_index)
+            col_indices.append(col)
+    data = np.ones(len(row_indices), dtype=np.float32)
+    matrix = csr_matrix((data, (row_indices, col_indices)), shape=(len(values), len(vocab)), dtype=np.float32)
+    return matrix, vocab
 
 
 def multi_hot(values: Iterable[Iterable[str | None] | None]) -> tuple[csr_matrix, tuple[str, ...]]:
@@ -28,38 +37,10 @@ def multi_hot(values: Iterable[Iterable[str | None] | None]) -> tuple[csr_matrix
 
 
 def clean_labels(values: Iterable[str | None] | None) -> tuple[str, ...]:
-    """Normalize optional list-valued categorical fields."""
+    """Normalize optional list-valued categorical fields, stripping missing-value sentinels."""
     if values is None:
         return ()
-    return tuple(sorted({value.strip() for value in values if value and value.strip()}))
-
-
-def bucketize(
-    values: Sequence[float | None], *, boundaries: tuple[float, ...], missing_below: float
-) -> tuple[csr_matrix, tuple[str, ...]]:
-    """Encode values into deterministic inclusive-lower-bound buckets."""
-    if not boundaries or tuple(sorted(boundaries)) != boundaries:
-        raise ValueError('bucket boundaries must be sorted and non-empty')
-    labels = (
-        'missing',
-        *(
-            f'{start}-{boundaries[index + 1] - 1}' if index + 1 < len(boundaries) else f'{start}+'
-            for index, start in enumerate(boundaries)
-        ),
-    )
-    col_indices: list[int] = []
-    for value in values:
-        if value is None or not math.isfinite(value) or value < boundaries[0] or value < missing_below:
-            col_indices.append(0)
-            continue
-        index = max(index for index, start in enumerate(boundaries) if value >= start)
-        col_indices.append(index + 1)
-    n_rows = len(col_indices)
-    row_indices = np.arange(n_rows, dtype=np.int32)
-    cols = np.asarray(col_indices, dtype=np.int32)
-    data = np.ones(n_rows, dtype=np.float32)
-    matrix = csr_matrix((data, (row_indices, cols)), shape=(n_rows, len(labels)), dtype=np.float32)
-    return matrix, labels
+    return tuple(sorted({cleaned for value in values if (cleaned := _clean_value(value))}))
 
 
 def _clean_value(value: str | None) -> str:
