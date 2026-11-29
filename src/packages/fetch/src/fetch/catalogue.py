@@ -1,5 +1,6 @@
 """Resumable catalogue acquisition orchestration."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
@@ -9,11 +10,12 @@ import msgspec
 
 from fetch.checkpoint import FetchCheckpoint, SnapshotManifest, load_checkpoint, save_checkpoint, save_manifest
 from fetch.contracts import TenraiAnimeEntry, TenraiListResponse
-from fetch.errors import FetchError
 from fetch.filters import CatalogueFilters
 from fetch.progress import FetchProgress
 from fetch.quality import CatalogueAcceptancePolicy, FilterDecision, filter_catalogue
+from fetch.transport import FetchError
 from storage.json_io import read_json, write_json
+from storage.jsonl_io import read_jsonl
 
 
 class CatalogueSource(Protocol):
@@ -67,8 +69,10 @@ def acquire_catalogue(
         overwrite=overwrite,
         profile_name=profile_name,
     )
+    requested_last_page = last_page
     start_page = checkpoint.next_page if checkpoint else 1
     first_response: TenraiListResponse[TenraiAnimeEntry] | None = None
+    last_response: TenraiListResponse[TenraiAnimeEntry] | None = None
     total_anime = checkpoint.total_anime if checkpoint and checkpoint.total_anime is not None else 0
     if total_anime == 0 and last_page is not None:
         total_anime = last_page * filters.limit
@@ -88,12 +92,13 @@ def acquire_catalogue(
                 if page == start_page and first_response is not None
                 else source.catalogue_page(page, filters=filters)
             )
+            last_response = response
             entries.extend(response.data)
             log.info('Fetched page {}/{} with {} entries.', page, last_page, len(response.data))
             progress.update(page=page, anime_count=len(entries), total_anime=total_anime)
             progress.advance()
-            write_json(raw_entries_path, entries)
             if checkpoint_path is not None:
+                _append_jsonl_entries(raw_entries_path, response.data)
                 save_checkpoint(
                     checkpoint_path,
                     FetchCheckpoint(
@@ -108,9 +113,20 @@ def acquire_catalogue(
                         output_path=str(raw_entries_path.resolve()),
                     ),
                 )
+            else:
+                _append_jsonl_entries(raw_entries_path, response.data)
             source.wait()
     total_seconds = monotonic() - started_at
-    _validate_catalogue(entries, total_anime, last_page, start_page)
+    pagination_source = last_response or first_response
+    remote_last_page = (
+        pagination_source.pagination.last_visible_page
+        if pagination_source is not None and pagination_source.pagination is not None
+        else None
+    )
+    is_capped = (remote_last_page is not None and last_page < remote_last_page) or (
+        requested_last_page is not None and remote_last_page is None
+    )
+    _validate_catalogue(entries, total_anime, last_page, start_page, is_capped=is_capped)
     accepted_entries, decisions = filter_catalogue(entries, acceptance_policy)
     write_json(entries_path, accepted_entries)
     write_json(
@@ -135,7 +151,11 @@ def acquire_catalogue(
         ),
     )
     summary = FetchSummary(last_page, last_page - start_page + 1, len(accepted_entries), (), total_seconds)
-    log.info('Completed catalogue fetch with {} accepted entries in {:.2f}s.', len(accepted_entries), total_seconds)
+    if checkpoint_path is not None:
+        checkpoint_path.unlink(missing_ok=True)
+    if raw_entries_path is not None:
+        raw_entries_path.unlink(missing_ok=True)
+    log.info('Completed catalogue fetch with {:,} accepted entries in {:.2f}s.', len(accepted_entries), total_seconds)
     return list(accepted_entries), summary
 
 
@@ -156,8 +176,12 @@ def _prepare_snapshot(
     raw_entries_path = _raw_path(entries_path)
     if checkpoint is not None:
         _validate_checkpoint(checkpoint, filters, entries_path, source.route_name, profile_name)
+        if checkpoint.output_path is not None:
+            raw_entries_path = Path(checkpoint.output_path)
         if not raw_entries_path.is_file():
             raise ValueError('checkpoint exists but its snapshot is missing')
+    else:
+        raw_entries_path.unlink(missing_ok=True)
     entries: list[TenraiAnimeEntry] = _load_entries(raw_entries_path) if checkpoint else []
     if checkpoint is not None:
         if checkpoint.completed_pages != tuple(range(1, checkpoint.next_page)):
@@ -191,17 +215,40 @@ def _load_or_create_checkpoint(path: Path | None) -> FetchCheckpoint | None:
 
 
 def _raw_path(path: Path) -> Path:
-    return path.with_name(f'{path.stem}.raw.json')
+    return path.with_name(f'{path.stem}.raw.jsonl')
+
+
+def _append_jsonl_entries(path: Path, batch: Sequence[TenraiAnimeEntry]) -> None:
+    """Append one page of fetched entries as JSONL lines in O(batch) without rewriting prior pages."""
+    if not batch:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    encoder = msgspec.json.Encoder()
+    with path.open('ab') as stream:
+        for entry in batch:
+            stream.write(encoder.encode(entry))
+            stream.write(b'\n')
 
 
 def _load_entries(path: Path) -> list[TenraiAnimeEntry]:
-    return read_json(path, list[TenraiAnimeEntry]) if path.is_file() else []
+    if not path.is_file():
+        return []
+    if path.suffix == '.jsonl':
+        return list(read_jsonl(path, TenraiAnimeEntry))
+    return read_json(path, list[TenraiAnimeEntry])
 
 
-def _validate_catalogue(entries: list[TenraiAnimeEntry], total_anime: int, last_page: int, start_page: int) -> None:
-    if start_page == 1 and len(entries) != total_anime:
+def _validate_catalogue(
+    entries: list[TenraiAnimeEntry],
+    total_anime: int,
+    last_page: int,
+    start_page: int,
+    *,
+    is_capped: bool = False,
+) -> None:
+    if start_page == 1 and not is_capped and len(entries) != total_anime:
         raise FetchError(f'Fetched {len(entries)} entries but the API reported {total_anime}')
-    if start_page > last_page and len(entries) != total_anime:
+    if start_page > last_page and not is_capped and len(entries) != total_anime:
         raise FetchError(f'Resumed snapshot contains {len(entries)} entries but the API reported {total_anime}')
     ids = [entry.mal_id for entry in entries]
     if len(ids) != len(set(ids)):
@@ -223,7 +270,11 @@ def _validate_checkpoint(
         raise ValueError('checkpoint route does not match the requested route')
     if checkpoint.profile != profile_name:
         raise ValueError('checkpoint profile does not match the requested profile')
-    if checkpoint.output_path != str(_raw_path(entries_path).resolve()):
+    expected_paths = {
+        str(_raw_path(entries_path).resolve()),
+        str(entries_path.with_name(f'{entries_path.stem}.raw.json').resolve()),
+    }
+    if checkpoint.output_path not in expected_paths:
         raise ValueError('checkpoint output path does not match the requested output')
 
 

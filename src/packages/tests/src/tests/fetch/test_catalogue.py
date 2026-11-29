@@ -5,9 +5,9 @@ import pytest
 from fetch.catalogue import acquire_catalogue
 from fetch.checkpoint import FetchCheckpoint, save_checkpoint
 from fetch.contracts import Pagination, PaginationItems, TenraiAnimeEntry, TenraiListResponse
-from fetch.errors import FetchError
 from fetch.filters import CatalogueFilters
 from fetch.quality import CatalogueAcceptancePolicy
+from fetch.transport import FetchError
 from storage.json_io import read_json, write_json
 
 

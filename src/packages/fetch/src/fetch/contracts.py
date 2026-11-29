@@ -1,3 +1,5 @@
+"""Typed API response contracts for catalogue ingestion."""
+
 import msgspec
 
 

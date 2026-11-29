@@ -4,7 +4,7 @@ import pytest
 
 from fetch.contracts import TenraiAnimeEntry
 from fetch.enrichment import enrich_entries
-from fetch.errors import FetchError
+from fetch.transport import FetchError
 from storage.json_io import read_json
 
 
@@ -21,6 +21,9 @@ class FakeFullEntrySource:
         if anime_id == self.failing_id:
             raise FetchError('fixture failure')
         return self.entries[anime_id]
+
+    def wait(self) -> None:
+        return None
 
 
 def test_enrichment_writes_sorted_entries_and_removes_resume_state(tmp_path: Path) -> None:
