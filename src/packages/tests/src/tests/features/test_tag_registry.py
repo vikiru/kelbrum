@@ -1,11 +1,12 @@
 import pytest
 
-from features.tag_assignment import (
+from anime_catalogue.tag_assignment import (
+    TagAssignment,
     TagAssignmentRegistry,
     get_tag_assignment_registry,
     tag_assignment_registry_identity,
 )
-from features.tags import TagAssignment, TagDefinition, TagRegistry, tag_registry_identity
+from features.tags import TagDefinition, TagRegistry, tag_registry_identity
 
 
 def test_tag_assignment_registry_has_a_stable_identity() -> None:
