@@ -60,6 +60,7 @@ def _rejection_reasons(entry: TenraiAnimeEntry, policy: CatalogueAcceptancePolic
     entry_type = normalize_media_type(entry.type)
     if policy.allowed_types is not None and entry_type not in policy.allowed_types:
         reasons.append('type_not_allowed')
+    # Missing approval metadata is permitted. An explicit rejection fails the check.
     if policy.require_approved and entry.approved is False:
         reasons.append('not_approved')
     if policy.require_synopsis and not (entry.synopsis and entry.synopsis.strip()):

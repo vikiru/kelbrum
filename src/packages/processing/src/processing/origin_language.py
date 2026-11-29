@@ -11,6 +11,8 @@ from normalization.metadata import RelationMediaType
 
 
 class OriginEvidence(msgspec.Struct, frozen=True):
+    """One weighted language signal with its source field and observed value."""
+
     language: OriginLanguage
     source: str
     value: str
@@ -18,6 +20,8 @@ class OriginEvidence(msgspec.Struct, frozen=True):
 
 
 class OriginLanguageFeature(msgspec.Struct, frozen=True):
+    """Inferred origin language with confidence and supporting signals."""
+
     language: OriginLanguage | None
     confidence: float
     evidence: tuple[OriginEvidence, ...]

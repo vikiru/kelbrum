@@ -13,6 +13,7 @@ class IdentityInputs(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
     contract_identity: str
     source_identity: str
+    # Row-aligned artifacts become incompatible when the same IDs are reordered.
     ordered_ids: tuple[int, ...] = ()
     configuration_identity: str = '-'
     policy_identity: str = '-'
@@ -64,6 +65,7 @@ def derive_payload_identity(value: object) -> str:
 
 def _canonicalize(value: object) -> object:
     """Normalize unordered containers before serializing an identity payload."""
+    # orjson encodes non-finite floats as null, so preserve them with a type marker.
     if isinstance(value, float) and not isfinite(value):
         return {'__type__': 'non_finite_float', 'value': str(value)}
     if isinstance(value, msgspec.Struct):

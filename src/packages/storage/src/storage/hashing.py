@@ -11,6 +11,7 @@ DEFAULT_HASH_CHUNK_SIZE = 1024 * 1024
 
 @lru_cache(maxsize=2048)
 def _cached_sha256_file(resolved_path: Path, mtime_ns: int, size: int) -> str:
+    # Both stat values belong to the cache key even though hashing only needs the path.
     del mtime_ns, size
     try:
         with resolved_path.open('rb') as stream:
@@ -21,6 +22,7 @@ def _cached_sha256_file(resolved_path: Path, mtime_ns: int, size: int) -> str:
 
 def sha256_file(path: Path, *, chunk_size: int = DEFAULT_HASH_CHUNK_SIZE) -> str:
     """Return a SHA-256 digest without materializing the file in memory (cached by path, mtime, and size)."""
+    # Keep validating the public argument. file_digest chooses its own buffer size.
     if chunk_size < 1:
         raise ValueError('chunk_size must be positive')
     resolved = path.resolve()

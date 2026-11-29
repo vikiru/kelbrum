@@ -37,7 +37,10 @@ _IGNORED_IDENTITY_FILES = frozenset({'tag_definitions.py'})
 
 
 def derive_implementation_identity(source_roots: Mapping[str, Path], lockfile: Path | None) -> str:
-    """Hash source paths/content and a lockfile without depending on mtimes."""
+    """Hash relative source paths, file bytes and the optional dependency lockfile.
+
+    Comment and docstring edits change the identity just as executable edits do.
+    """
     digest = sha256()
     for package, root in sorted(source_roots.items()):
         if not root.is_dir():

@@ -16,7 +16,10 @@ def select_top_indices(
     limit: int,
     anime_ids: NDArray[np.integer],
 ) -> NDArray[np.integer]:
-    """Select positive finite scores using descending score then ascending anime ID."""
+    """Return input positions by descending score and then ascending anime ID.
+
+    Exclude non-positive or non-finite scores and negative candidate indices.
+    """
     validate_limit(limit)
     valid = np.isfinite(scores) & (scores > 0.0) & (candidate_indices >= 0)
     positions = np.flatnonzero(valid)
@@ -27,6 +30,7 @@ def select_top_indices(
     if candidates.size <= limit:
         return _lexsort_positions(positions, candidates, valid_scores, anime_ids)
 
+    # Partition finds the cutoff cheaply. Resolve ties by ID before truncation.
     threshold = np.partition(valid_scores, -limit)[-limit]
     above = positions[valid_scores > threshold]
     tied = positions[valid_scores == threshold]

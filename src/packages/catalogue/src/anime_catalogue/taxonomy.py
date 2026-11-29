@@ -252,11 +252,19 @@ _LABEL_SEPARATOR = re.compile(r'[^a-z0-9]+')
 
 @lru_cache(maxsize=256)
 def parse_genre(value: str | Genre) -> Genre:
+    """Normalize a genre label by case and separators.
+
+    Raise ValueError for an unknown label and TypeError for an incompatible type.
+    """
     return _parse_label(value, Genre)
 
 
 @lru_cache(maxsize=256)
 def parse_theme(value: str | Theme) -> Theme:
+    """Normalize a theme label and resolve known aliases.
+
+    Raise ValueError for an unknown label and TypeError for an incompatible type.
+    """
     if isinstance(value, Theme):
         return value
     if isinstance(value, StrEnum):
@@ -273,6 +281,7 @@ def parse_theme(value: str | Theme) -> Theme:
 
 
 def safe_parse_genre(value: str | Genre) -> Genre | None:
+    """Return the canonical genre if recognized, otherwise None."""
     try:
         return parse_genre(value)
     except (ValueError, TypeError):
@@ -280,6 +289,7 @@ def safe_parse_genre(value: str | Genre) -> Genre | None:
 
 
 def safe_parse_theme(value: str | Theme) -> Theme | None:
+    """Return the canonical theme if recognized, otherwise None."""
     try:
         return parse_theme(value)
     except (ValueError, TypeError):

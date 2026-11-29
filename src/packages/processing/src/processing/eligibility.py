@@ -65,6 +65,7 @@ class EligibilityAudit(msgspec.Struct, frozen=True):
     accepted_count: int
     rejected_count: int
     rejected_ids: tuple[int, ...]
+    # A rejected title can contribute to multiple rule counts.
     reasons_by_rule: tuple[tuple[str, int], ...]
     reasons_by_id: tuple[tuple[int, tuple[str, ...]], ...]
     policy_identity: str = ''

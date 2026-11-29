@@ -9,6 +9,8 @@ from storage.json_io import read_json, write_json
 
 
 class FetchCheckpoint(msgspec.Struct, frozen=True):
+    """Resume state for paginated catalogue fetches, including pages that need retrying."""
+
     mode: str
     route: str = 'tenrai-anime'
     profile: str = '-'
@@ -23,6 +25,8 @@ class FetchCheckpoint(msgspec.Struct, frozen=True):
 
 
 class EnrichmentCheckpoint(msgspec.Struct, frozen=True):
+    """Resume state for per-title enrichment and its partial output."""
+
     requested_ids: tuple[int, ...]
     completed_ids: tuple[int, ...] = ()
     failed_ids: tuple[int, ...] = ()
@@ -34,6 +38,8 @@ class EnrichmentCheckpoint(msgspec.Struct, frozen=True):
 
 
 class SnapshotManifest(msgspec.Struct, frozen=True):
+    """Provenance and coverage of a persisted catalogue snapshot."""
+
     source_url: str
     mode: str
     filters: tuple[tuple[str, str], ...]

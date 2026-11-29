@@ -5,6 +5,8 @@ from typing import NamedTuple, Protocol
 
 
 class ScoredCandidate(NamedTuple):
+    """Pair a scored recommendation entity with the member that supplied the score."""
+
     recommendation_entity_id: int
     witness_member_id: int
     score: float

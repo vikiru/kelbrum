@@ -12,8 +12,10 @@ from fetch.filters import CatalogueFilters
 from fetch.routes import CatalogueRoute, TenraiAnimeRoute
 
 HTTP_OK = 200
+#: HTTP status codes eligible for automatic retry with backoff.
 RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 RATE_LIMIT_STATUS = 429
+#: Upper bound in seconds for exponential and Retry-After backoff delays.
 MAX_BACKOFF_SECONDS = 30.0
 
 
@@ -30,12 +32,14 @@ class RequestPacer:
     """Keep requests at or below a configured rate."""
 
     def __init__(self, requests_per_second: float) -> None:
+        """Initialize the pacer with a positive requests-per-second limit."""
         if requests_per_second <= 0:
             raise ValueError('requests_per_second must be positive')
         self._interval = 1.0 / requests_per_second
         self._last_request: float | None = None
 
     def wait(self) -> None:
+        """Sleep if needed so consecutive requests honor the configured rate."""
         now = time.monotonic()
         if self._last_request is not None:
             elapsed = now - self._last_request
@@ -64,6 +68,7 @@ class TenraiTransport:
     """Perform typed Tenrai requests without checkpoint or file concerns."""
 
     def __init__(self, settings: Settings, route: CatalogueRoute | None = None) -> None:
+        """Initialize the HTTP session, route adapter, and request pacer."""
         self._settings = settings
         self._route = route or TenraiAnimeRoute()
         self._session = niquests.Session()
@@ -71,6 +76,7 @@ class TenraiTransport:
         self._log = bind_logger(package='fetch', stage='http')
 
     def close(self) -> None:
+        """Close the underlying HTTP session."""
         self._session.close()
 
     @property

@@ -69,6 +69,8 @@ class PipelineRunRequest(msgspec.Struct, frozen=True):
 
 
 class PipelineManifest(msgspec.Struct, frozen=True):
+    """Describe the catalogue snapshot and feature blocks in a completed pipeline build."""
+
     schema_version: str
     fetched_date: str
     anime_count: int
