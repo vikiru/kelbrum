@@ -16,17 +16,17 @@ from features.blocks import FeatureBundle
 from features.config import FeatureConfig
 from features.constants import default_embedding_gate
 from features.synopsis import LatentConfig, TfidfConfig
+from fetch.contracts import TenraiAnimeEntry
 from graph import ManualRelationshipRow, RelationshipIndex, load_manual_relationships
 from pipeline.contracts import PipelineManifest
 from pipeline.embedding_cache import prepare_embedding_cache
 from pipeline.input_stages import validate_entrypoint_pair
 from pipeline.plan import PipelineInputs, PipelinePlan
-from pipeline.processing_stage import load_or_process_records
+from pipeline.processing_stage import load_or_process_records_with_frame
 from pipeline.relationship_cache import load_or_build_relationship_graph
-from processing.build import canonical_frame
 from processing.contracts import CanonicalAnime
 from processing.eligibility import EligibilityPolicy
-from recommender.contracts import RecommendationConfig, RecommendationItem, RecommendationResult
+from recommender.contracts import RecommendationConfig, RecommendationResult
 from recommender.inputs import RecommenderInputs
 from recommender.pipeline import Recommender
 from recommender.plan import RecommenderPlan
@@ -52,6 +52,8 @@ class SnapshotBuildRequest(msgspec.Struct, frozen=True):
     manual_relationships: Sequence[ManualRelationshipRow] | None = None
     processing_policy: EligibilityPolicy | None = None
     run_id: str = '-'
+    snapshot_entries: Sequence[TenraiAnimeEntry] | None = None
+    full_entries: Sequence[TenraiAnimeEntry] | None = None
 
 
 class PipelineRun(msgspec.Struct, frozen=True):
@@ -73,12 +75,6 @@ class PipelineRun(msgspec.Struct, frozen=True):
             self.recommender.recommend(source_anime_id, limit=config.limit),
             fetched_date,
         )
-
-    def search_recommendations(
-        self, source_anime_id: int, query: int | str, *, limit: int = 10
-    ) -> tuple[RecommendationItem, ...]:
-        """Search one source's ranked recommendations by ID or title."""
-        return self.recommender.search_recommendations(source_anime_id, query, limit=limit)
 
 
 def build_pipeline(
@@ -188,10 +184,15 @@ def build_from_snapshot(
     """Process one accepted snapshot and build downstream in-memory indexes."""
     generated_at = request.fetched_date or datetime.now(UTC).isoformat()
     if request.full_artifact is not None:
-        validate_entrypoint_pair(request.entrypoint_snapshot or request.snapshot_path, request.full_artifact)
+        validate_entrypoint_pair(
+            request.entrypoint_snapshot or request.snapshot_path,
+            request.full_artifact,
+            snapshot_entries=request.snapshot_entries,
+            enriched_entries=request.full_entries,
+        )
     policy = request.processing_policy or EligibilityPolicy()
-    records = load_or_process_records(
-        request.snapshot_path,
+    records, frame = load_or_process_records_with_frame(
+        request.full_artifact or request.snapshot_path,
         request.parquet_path,
         request.audit_path,
         snapshot_id=request.snapshot_id,
@@ -209,7 +210,7 @@ def build_from_snapshot(
     )
     run = build_pipeline(
         PipelineInputs(
-            frame=canonical_frame(records),
+            frame=frame,
             fetched_date=generated_at,
             embedding_cache=request.embedding_cache,
             embedding_model_path=request.embedding_model_path,

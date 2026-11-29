@@ -40,25 +40,29 @@ def write_recommendation_chunks(
 ) -> None:
     """Persist resumable recommendation IDs."""
     _validate_batch_size(request.batch_size)
+    ordered_records = tuple(sorted(records, key=lambda record: record.mal_id))
     started = perf_counter()
     request.output_path.mkdir(parents=True, exist_ok=True)
-    chunk_count = (len(records) + request.batch_size - 1) // request.batch_size
+    chunk_count = (len(ordered_records) + request.batch_size - 1) // request.batch_size
     manifest_path = request.output_path / 'manifest.json'
     expected_identity = _build_identity(
-        records, request.recommendation_config, request.source_identity, request.batch_size, chunk_count
+        ordered_records, request.recommendation_config, request.source_identity, request.batch_size, chunk_count
     )
     configuration_fingerprint = derive_payload_identity(request.source_identity)
     manifest = _load_reusable_manifest(
         manifest_path,
         expected_identity=expected_identity,
         configuration_fingerprint=configuration_fingerprint,
-        records=records,
+        records=ordered_records,
         batch_size=request.batch_size,
         chunk_count=chunk_count,
     )
+    records = ordered_records
     reusable = manifest is not None
     generated_chunks = 0
-    log.info('Preparing {} recommendation chunks for {} records.', chunk_count, len(records))
+    unflushed_chunks = 0
+    manifest_flush_interval = 25
+    log.info('Preparing {} recommendation chunks for {:,} records.', chunk_count, len(records))
     if manifest is None:
         _clear_chunks(request.output_path)
         manifest = _new_manifest(
@@ -69,32 +73,42 @@ def write_recommendation_chunks(
             configuration_fingerprint=configuration_fingerprint,
         )
         write_json(manifest_path, manifest)
-    for chunk_number, start in enumerate(range(0, len(records), request.batch_size)):
-        paths = _chunk_paths(request.output_path, chunk_number)
-        if reusable and _chunk_is_valid(paths, manifest.checksums):
-            log.info('Reusing recommendation chunk {} of {}.', chunk_number + 1, chunk_count)
-            continue
-        chunk_records = records[start : start + request.batch_size]
-        recommendation_ids = recommender.recommend_ids_many(
-            [record.mal_id for record in chunk_records],
-            limit=request.recommendation_config.limit,
-        )
-        recommendation_ids = {str(anime_id): values for anime_id, values in recommendation_ids.items()}
-        path = paths[0]
-        write_json(path, recommendation_ids)
-        checksums = dict(manifest.checksums)
-        checksums[path.name] = sha256_file(path)
-        completed = tuple(sorted({*manifest.completed_chunks, chunk_number}))
-        manifest = msgspec.structs.replace(
-            manifest,
-            completed_chunks=completed,
-            checksums=checksums,
-            generated_at=datetime.now(UTC).isoformat(),
-        )
-        write_json(manifest_path, manifest)
-        generated_chunks += 1
-        log.info('Generated recommendation chunk {} of {}.', chunk_number + 1, chunk_count)
-        del recommendation_ids
+    try:
+        for chunk_number, start in enumerate(range(0, len(records), request.batch_size)):
+            paths = _chunk_paths(request.output_path, chunk_number)
+            if reusable and _chunk_is_valid(paths, manifest.checksums):
+                log.info('Reusing recommendation chunk {} of {}.', chunk_number + 1, chunk_count)
+                continue
+            chunk_records = records[start : start + request.batch_size]
+            batch_recommendations = recommender.recommend_batch(
+                [record.mal_id for record in chunk_records],
+                limit=request.recommendation_config.limit,
+            )
+            recommendation_ids = {
+                str(anime_id): tuple(item.anime_id for item in items)
+                for anime_id, items in batch_recommendations.items()
+            }
+            path = paths[0]
+            write_json(path, recommendation_ids)
+            checksums = dict(manifest.checksums)
+            checksums[path.name] = sha256_file(path)
+            completed = tuple(sorted({*manifest.completed_chunks, chunk_number}))
+            manifest = msgspec.structs.replace(
+                manifest,
+                completed_chunks=completed,
+                checksums=checksums,
+                generated_at=datetime.now(UTC).isoformat(),
+            )
+            generated_chunks += 1
+            unflushed_chunks += 1
+            if unflushed_chunks >= manifest_flush_interval:
+                write_json(manifest_path, manifest)
+                unflushed_chunks = 0
+            log.info('Generated recommendation chunk {} of {}.', chunk_number + 1, chunk_count)
+            del recommendation_ids
+    finally:
+        if unflushed_chunks > 0:
+            write_json(manifest_path, manifest)
     emit_event(
         log,
         LogEvent(
