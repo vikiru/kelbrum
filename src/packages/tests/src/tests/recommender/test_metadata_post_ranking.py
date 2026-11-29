@@ -34,14 +34,14 @@ def test_post_ranking_piecewise_functions() -> None:
     g_short = compute_format_commitment_adjustment(a_epic, c_short_ona)
     assert g_short < 0.0
 
-    # Group 3: Quality Prior
+    # Group 3: Quality Prior (percentile-aligned log-nudges)
     c_high = AnimePostRankingMetadata(2, 'TV', 'Shounen', 'PG-13', 2020, 8.6, 500.0)
     g_qual = compute_quality_adjustment(a_tv, c_high)
-    assert g_qual == 0.018
+    assert g_qual == 0.025
 
-    c_low = AnimePostRankingMetadata(4, 'TV', 'Shounen', 'PG-13', 2020, 6.0, 500.0)
+    c_low = AnimePostRankingMetadata(4, 'TV', 'Shounen', 'PG-13', 2020, 5.8, 500.0)
     g_qual_low = compute_quality_adjustment(a_tv, c_low, dense_cosine=0.50)
-    assert g_qual_low == -0.080
+    assert g_qual_low == -0.040
 
     # Multiplier bounds [0.65, 1.15]
     mult = compute_metadata_multiplier(a_demo, c_kids)
