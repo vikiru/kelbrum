@@ -23,7 +23,6 @@ const index = new Document({
   document: {
     id: 'id',
     index: ['text'],
-    store: ['id', 'text'],
   },
 });
 

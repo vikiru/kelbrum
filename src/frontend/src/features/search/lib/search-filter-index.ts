@@ -1,13 +1,49 @@
-import filterIndexData from '@/data/filter-index.json';
-import { AnimeFilterIndexSchema } from '@/entities/anime/model/anime-schema';
+import filterIndexUrl from '@/data/filter-index.json?url&no-inline';
+import { AnimeFilterIndexSchema, type AnimeFilterIndex } from '@/entities/anime/model/anime-schema';
 import {
   formatIndexRatingKey,
   formatIndexTaxonomyKey,
   formatIndexTypeKey,
 } from '@/features/search/lib/search-filter-formatting';
 
-const filterIndex = AnimeFilterIndexSchema.parse(filterIndexData);
-const filterIndexPositionById = new Map(filterIndex.ids.map((id, index) => [id, index]));
+let filterIndex: AnimeFilterIndex = {
+  ids: [],
+  categorical: {
+    anime_type: {},
+    rating: {},
+    demographic: {},
+    genre: {},
+    theme: {},
+  },
+  numeric: {
+    score: [],
+    year: [],
+    episodes: [],
+  },
+};
+let filterIndexPositionById = new Map<number, number>();
+let filterIndexPromise: Promise<AnimeFilterIndex> | null = null;
+
+export function loadFilterIndex(): Promise<AnimeFilterIndex> {
+  if (filterIndexPromise) return filterIndexPromise;
+  const promise = fetch(filterIndexUrl)
+    .then((response) => {
+      if (!response.ok) throw new Error(`Failed to load filter index (${response.status})`);
+      return response.json();
+    })
+    .then((data) => {
+      const parsed = AnimeFilterIndexSchema.parse(data);
+      filterIndex = parsed;
+      filterIndexPositionById = new Map(parsed.ids.map((id, index) => [id, index]));
+      return parsed;
+    })
+    .catch((error) => {
+      filterIndexPromise = null;
+      throw error;
+    });
+  filterIndexPromise = promise;
+  return promise;
+}
 
 const FILTER_SCORE_MIN = 0;
 const FILTER_SCORE_MAX = 10;
