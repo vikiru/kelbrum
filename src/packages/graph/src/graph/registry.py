@@ -20,7 +20,7 @@ from graph.contracts import (
     SameStoryIntent,
     TraversalMode,
 )
-from graph.policies import MANUAL_RELATION, STRONG_SAME_STORY_RELATIONS
+from graph.policies import MANUAL_RELATION
 
 MANUAL_RELATIONSHIPS_VERSION = 'manual-relations-csv-v1'
 
@@ -28,6 +28,7 @@ IDENTITY_EQUIVALENCE_REGISTRY: tuple[IdentityEquivalenceAssertion, ...] = ()
 SAME_STORY_EDGE_OVERRIDES: dict[tuple[int, int, RelationType], SameStoryIntent] = {}
 
 
+@lru_cache(maxsize=4)
 def load_manual_relationships(
     path: Path = MANUAL_RELATIONSHIPS_CSV_PATH,
 ) -> tuple[ManualRelationshipRow, ...]:
@@ -40,30 +41,49 @@ def load_manual_relationships(
         required = {'source_id', 'target_id', 'same_story_intent', 'traversal_mode', 'identity_intent'}
         if not required.issubset(reader.fieldnames or ()):
             raise ValueError(f'manual relations CSV missing required columns: {path}')
-        for row in reader:
+        seen_pairs: set[frozenset[int]] = set()
+        for row_number, row in enumerate(reader, start=2):
             source_id = int(row['source_id'])
             target_id = int(row['target_id'])
             if source_id <= 0 or target_id <= 0 or source_id == target_id:
-                raise ValueError(f'invalid endpoints in manual relations CSV: {source_id} -> {target_id}')
+                raise ValueError(
+                    f'invalid endpoints in manual relations CSV {path}:{row_number}: {source_id} -> {target_id}'
+                )
+            pair = frozenset((source_id, target_id))
+            if pair in seen_pairs:
+                raise ValueError(
+                    f'duplicate or reversed pair in manual relations CSV {path}:{row_number}: '
+                    f'{source_id} -> {target_id}'
+                )
+            seen_pairs.add(pair)
             intent_str = row['same_story_intent'].strip().replace('_', '-')
             traversal_str = row['traversal_mode'].strip().replace('_', '-')
             identity_str = row['identity_intent'].strip().replace('_', '-')
+            relation_type_raw = (row.get('relation_type') or '').strip() or 'Manual'
+            if relation_type_raw.casefold() != 'manual':
+                try:
+                    RelationType(relation_type_raw)
+                except ValueError as exc:
+                    raise ValueError(
+                        f'invalid relation_type {relation_type_raw!r} in manual relations CSV {path}:{row_number}'
+                    ) from exc
             rows.append(
                 ManualRelationshipRow(
                     source_id=source_id,
-                    source_title=row.get('source_title', '').strip(),
+                    source_title=(row.get('source_title') or '').strip(),
                     target_id=target_id,
-                    target_title=row.get('target_title', '').strip(),
-                    relation_type=row.get('relation_type', 'Manual').strip(),
+                    target_title=(row.get('target_title') or '').strip(),
+                    relation_type=relation_type_raw,
                     same_story_intent=SameStoryIntent(intent_str),
                     traversal_mode=TraversalMode(traversal_str),
                     identity_intent=IdentityIntent(identity_str),
-                    provenance=row.get('provenance', 'manual').strip(),
+                    provenance=(row.get('provenance') or '').strip() or 'manual',
                 )
             )
     return tuple(rows)
 
 
+@lru_cache(maxsize=4)
 def manual_relationships_csv_hash(path: Path = MANUAL_RELATIONSHIPS_CSV_PATH) -> str:
     """Return SHA256 of the manual relations CSV file, or empty string if missing."""
     if not path.is_file():
@@ -157,28 +177,12 @@ def add_manual_relationships(
     """Merge validated symmetric manual family edges into normalized relations."""
     validate_manual_relationships(relationships)
     merged: dict[int, list[GraphRelation]] = {source: list(targets) for source, targets in relations.items()}
-    manual_pairs = {frozenset((source, target)) for source, targets in relationships.items() for target in targets}
     for source, targets in relationships.items():
         for target in targets:
             relation = GraphRelation(target, MANUAL_RELATION)
             reverse = GraphRelation(source, MANUAL_RELATION)
-            is_manual_pair = frozenset((source, target)) in manual_pairs
-            if (
-                is_manual_pair or not _has_strong_relation(merged, source, target)
-            ) and relation not in merged.setdefault(source, []):
+            if relation not in merged.setdefault(source, []):
                 merged[source].append(relation)
-            if (
-                is_manual_pair or not _has_strong_relation(merged, target, source)
-            ) and reverse not in merged.setdefault(target, []):
+            if reverse not in merged.setdefault(target, []):
                 merged[target].append(reverse)
     return {source: tuple(targets) for source, targets in merged.items()}
-
-
-def _has_strong_relation(relations: Mapping[int, Sequence[GraphRelation]], left: int, right: int) -> bool:
-    return any(
-        relation.target_id == right and relation.relation in STRONG_SAME_STORY_RELATIONS
-        for relation in relations.get(left, ())
-    ) or any(
-        relation.target_id == left and relation.relation in STRONG_SAME_STORY_RELATIONS
-        for relation in relations.get(right, ())
-    )

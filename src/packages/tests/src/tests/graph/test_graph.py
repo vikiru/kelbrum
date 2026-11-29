@@ -161,8 +161,8 @@ def test_relation_only_bridge_connects_requested_nodes() -> None:
         },
     )
 
-    assert index.excluded_ids(12) == frozenset({12})
-    assert index.canonical_id(12) == 12
+    assert index.same_story_exclusions(12) == frozenset({12})
+    assert index.recommendation_entity_id(12) == 12
 
 
 def test_untyped_manual_edge_does_not_exclude() -> None:
