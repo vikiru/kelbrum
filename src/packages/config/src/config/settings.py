@@ -11,7 +11,7 @@ class Settings(msgspec.Struct, frozen=True):
     log_level: Literal['TRACE', 'DEBUG', 'INFO', 'SUCCESS', 'WARNING', 'ERROR', 'CRITICAL'] = 'INFO'
     tenrai_base_url: str = 'https://api.tenrai.org/v1'
     timeout_seconds: float = 30.0
-    requests_per_second: float = 3.0
+    requests_per_second: float = 2.0
     max_retries: int = 4
 
     def __post_init__(self) -> None:

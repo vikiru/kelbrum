@@ -31,31 +31,6 @@ def package_data_dir() -> Path:
     return workspace_root() / 'data'
 
 
-PACKAGE_DATA_DIR = package_data_dir()
-SOURCE_DATA_DIR = PACKAGE_DATA_DIR / 'source' / 'tenrai'
-SOURCE_SNAPSHOT_DIR = SOURCE_DATA_DIR / 'snapshots'
-
-PIPELINE_DIR = PACKAGE_DATA_DIR / 'pipeline'
-INTERMEDIATE_DIR = PIPELINE_DIR / 'intermediate'
-RESULTS_DIR = PIPELINE_DIR / 'results'
-CANONICAL_DIR = PIPELINE_DIR / 'derived' / 'canonical'
-MANUAL_DATA_DIR = PACKAGE_DATA_DIR / 'manual'
-HUGGINGFACE_MODEL_DIR = PACKAGE_DATA_DIR / 'models' / 'huggingface'
-SYNOPSIS_EMBEDDING_DIR = PACKAGE_DATA_DIR / 'embeddings' / 'synopsis'
-
-TENRAI_SNAPSHOT_PATH = SOURCE_SNAPSHOT_DIR / 'tenrai-anime.json'
-TENRAI_CHECKPOINT_PATH = SOURCE_SNAPSHOT_DIR / 'tenrai-anime.checkpoint.json'
-TENRAI_FULL_PATH = SOURCE_SNAPSHOT_DIR / 'tenrai-anime.full.json'
-
-TENRAI_R_PLUS_SNAPSHOT_PATH = SOURCE_SNAPSHOT_DIR / 'tenrai-anime-r-plus.json'
-TENRAI_R_PLUS_CHECKPOINT_PATH = SOURCE_SNAPSHOT_DIR / 'tenrai-anime-r-plus.checkpoint.json'
-TENRAI_R_PLUS_FULL_PATH = SOURCE_SNAPSHOT_DIR / 'tenrai-anime-r-plus.full.json'
-
-TENRAI_SFW_SNAPSHOT_PATH = SOURCE_SNAPSHOT_DIR / 'tenrai-anime-sfw.json'
-TENRAI_SFW_CHECKPOINT_PATH = SOURCE_SNAPSHOT_DIR / 'tenrai-anime-sfw.checkpoint.json'
-TENRAI_SFW_FULL_PATH = SOURCE_SNAPSHOT_DIR / 'tenrai-anime-sfw.full.json'
-
-
 def _validate_profile(profile: str) -> str:
     if not profile or '/' in profile or '\\' in profile:
         raise ValueError('profile must be a non-empty path-safe name')
@@ -111,18 +86,6 @@ def tenrai_r_plus_checkpoint_path() -> Path:
 
 def tenrai_r_plus_full_path() -> Path:
     return tenrai_profile_full_path('r-plus')
-
-
-def tenrai_sfw_snapshot_path() -> Path:
-    return tenrai_profile_snapshot_path('sfw')
-
-
-def tenrai_sfw_checkpoint_path() -> Path:
-    return tenrai_profile_checkpoint_path('sfw')
-
-
-def tenrai_sfw_full_path() -> Path:
-    return tenrai_profile_full_path('sfw')
 
 
 def pipeline_dir() -> Path:

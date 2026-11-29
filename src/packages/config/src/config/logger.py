@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from contextlib import suppress
 
 import loguru
 from loguru import logger
@@ -17,10 +18,13 @@ def setup_logging(*, level: str = 'INFO') -> int:
     """Install or replace console and diagnostic file sinks and return the console ID."""
     global _sink_ids  # noqa: PLW0603
     if not _sink_ids:
-        logger.remove(0)
+        with suppress(ValueError):
+            logger.remove(0)
     else:
         for sink_id in _sink_ids:
-            logger.remove(sink_id)
+            with suppress(ValueError):
+                logger.remove(sink_id)
+        _sink_ids = ()
     logger.configure(extra={'display_stage': 'SYSTEM'})
     logs_dir = workspace_root() / 'logs'
     logs_dir.mkdir(parents=True, exist_ok=True)
@@ -34,13 +38,34 @@ def setup_logging(*, level: str = 'INFO') -> int:
             )
         )
         new_sink_ids.append(
-            logger.add(logs_dir / 'debug.log', level='DEBUG', format=_DIAGNOSTIC_FORMAT, rotation='10 MB')
+            logger.add(
+                logs_dir / 'debug.log',
+                level='DEBUG',
+                format=_DIAGNOSTIC_FORMAT,
+                rotation='10 MB',
+                retention='14 days',
+                enqueue=True,
+            )
         )
         new_sink_ids.append(
-            logger.add(logs_dir / 'info.log', level='INFO', format=_DIAGNOSTIC_FORMAT, rotation='10 MB')
+            logger.add(
+                logs_dir / 'info.log',
+                level='INFO',
+                format=_DIAGNOSTIC_FORMAT,
+                rotation='10 MB',
+                retention='14 days',
+                enqueue=True,
+            )
         )
         new_sink_ids.append(
-            logger.add(logs_dir / 'error.log', level='ERROR', format=_DIAGNOSTIC_FORMAT, rotation='10 MB')
+            logger.add(
+                logs_dir / 'error.log',
+                level='ERROR',
+                format=_DIAGNOSTIC_FORMAT,
+                rotation='10 MB',
+                retention='14 days',
+                enqueue=True,
+            )
         )
         new_sink_ids.append(
             logger.add(
@@ -48,7 +73,9 @@ def setup_logging(*, level: str = 'INFO') -> int:
                 level='DEBUG',
                 format=_DIAGNOSTIC_FORMAT,
                 rotation='10 MB',
-                filter=_is_fetch_record,
+                retention='14 days',
+                enqueue=True,
+                filter=_is_http_record,
             )
         )
     except Exception:
@@ -59,8 +86,8 @@ def setup_logging(*, level: str = 'INFO') -> int:
     return new_sink_ids[0]
 
 
-def _is_fetch_record(record: loguru.Record) -> bool:
-    return record['extra'].get('package') == 'fetch'
+def _is_http_record(record: loguru.Record) -> bool:
+    return record['extra'].get('stage') == 'http'
 
 
 def bind_logger(*, package: str, stage: str | None = None, run_id: str | None = None) -> loguru.Logger:
