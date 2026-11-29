@@ -61,28 +61,30 @@ def build_parser() -> argparse.ArgumentParser:
         '--profile',
         choices=('default', 'r-plus', 'sfw', 'all'),
         default='r-plus',
-        help='Catalogue profile to run (default: r-plus).',
+        help='Catalogue profile (default: %(default)s). default and all use the same filters with separate snapshots.',
     )
     fetch_mode = fetch_group.add_mutually_exclusive_group()
     fetch_mode.add_argument(
         '--overwrite-fetch',
         action='store_true',
-        help='Re-fetch the full catalogue snapshot from scratch before running pipeline stages.',
+        help='Re-fetch the catalogue snapshot and full entry details from scratch.',
     )
     fetch_mode.add_argument(
         '--update',
         action='store_true',
-        help='Run an incremental profile update (new/changed anime via /full) before pipeline stages.',
+        help='Refresh existing entries from catalogue pages and fetch /full for newly discovered entries.',
     )
     fetch_mode.add_argument(
         '--update-ids',
         type=int,
         nargs='+',
         metavar='MAL_ID',
-        help='Fetch and update/insert specific anime IDs via /full before running pipeline stages.',
+        help='Fetch /full for one or more MAL IDs and insert or update those records in the snapshot.',
     )
 
-    emb_group = parser.add_argument_group('embeddings')
+    emb_group = parser.add_argument_group('embeddings', 'Model and gate options apply when embeddings are enabled.')
+    default_tau_min, default_tau_max = default_embedding_gate()
+    default_batch_size = default_embedding_batch_size()
     emb_toggle = emb_group.add_mutually_exclusive_group()
     emb_toggle.add_argument(
         '--with-embeddings',
@@ -102,32 +104,32 @@ def build_parser() -> argparse.ArgumentParser:
         '--embedding-model',
         type=str,
         default=DEFAULT_EMBEDDING_MODEL,
-        help=(f'Known alias ({aliases}), custom HF repo ID, or local path (default: {DEFAULT_EMBEDDING_MODEL}).'),
+        help=f'Model alias ({aliases}), Hugging Face repository ID, or local model directory (default: %(default)s).',
     )
     emb_group.add_argument(
         '--embedding-tau-min',
         type=float,
         default=None,
-        help='Lower similarity threshold override for the embedding gate (default: model-calibrated).',
+        help=f'Lower embedding gate threshold (default: model-calibrated, {default_tau_min:g} for the default model).',
     )
     emb_group.add_argument(
         '--embedding-tau-max',
         type=float,
         default=None,
-        help='Upper similarity threshold override for the embedding gate (default: model-calibrated).',
+        help=f'Upper embedding gate threshold (default: model-calibrated, {default_tau_max:g} for the default model).',
     )
     emb_group.add_argument(
         '--embedding-batch-size',
         type=int,
         default=None,
-        help='Embedding inference batch size (default: model-specific).',
+        help=f'Texts per inference batch (default: model-specific, {default_batch_size} for the default model).',
     )
 
     output_group = parser.add_argument_group('output paths')
     output_group.add_argument(
         '--output-dir',
         type=Path,
-        help='Directory for canonical parquet and pipeline artifacts (default: results/<profile>).',
+        help='Directory for canonical Parquet and processing artifacts (default: <data>/pipeline/results/<profile>).',
     )
     output_group.add_argument(
         '--frontend-output-dir',
@@ -138,16 +140,21 @@ def build_parser() -> argparse.ArgumentParser:
         '--recommendation-path',
         type=Path,
         help=(
-            'Intermediate path for precomputed recommendation scores (default: intermediate/<profile>-recommendations).'
+            'Directory for recommendation ID chunks (default: <data>/pipeline/intermediate/'
+            '<output-directory-name>-recommendations).'
         ),
     )
     output_group.add_argument(
         '--relationship-graph-path',
         type=Path,
-        help='Optional path to write diagnostic relationship graph output (default: disabled).',
+        help=(
+            'Path for the relationship graph artifact (default: <data>/pipeline/derived/canonical/'
+            'tenrai-anime-<profile>-relationship-graph.json).'
+        ),
     )
     temporal_group = parser.add_argument_group(
-        'incremental update date / year scoping (used with --update; preserves existing catalogue)'
+        'incremental update filters',
+        'Apply only with --update. Existing catalogue entries are preserved. All bounds are unset by default.',
     )
     temporal_group.add_argument(
         '--min-year', type=int, metavar='YYYY', default=None, help='Minimum release year (e.g. 2025).'
@@ -185,7 +192,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.formatter_class = argparse.RawDescriptionHelpFormatter
     parser.epilog = (
-        'examples:\n'
+        'By default, reuse existing inputs when possible and fetch or enrich as needed.\n'
+        '<data> is src/packages/data unless KELBRUM_DATA_DIR is set.\n'
+        '\nexamples:\n'
         '  python -m pipeline --update --min-year 2026\n'
         '  python -m pipeline --update --added-after 2026-01-01\n'
         '  python -m pipeline --update-ids 1 5114\n'
