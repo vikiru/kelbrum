@@ -3,17 +3,27 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
+import numpy as np
 import pytest
 
+from export.contracts import RecommendationChunkManifest
+from export.manifest import validate_recommendation_manifest
+from features.blocks import FeatureBundle
 from features.config import FeatureConfig
 from fetch.contracts import TenraiAnimeEntry
 from fetch.filters import CatalogueFilters
 from pipeline.contracts import CatalogueProfilePaths, PipelineRunRequest
 from pipeline.plan import PipelinePlan
+from pipeline.recommendation_chunks import RecommendationChunkRequest, write_recommendation_chunks
 from pipeline.relationship_cache import CachedRelationshipGraph
 from pipeline.run import _processed_cache_matches, run_catalogue_pipeline
+from processing.build import canonical_frame
+from processing.canonicalize import canonicalize
 from processing.eligibility import EligibilityPolicy
-from recommender.contracts import RecommendationConfig
+from recommender.contracts import RecommendationConfig, RecommendationItem
+from recommender.inputs import RecommenderInputs
+from recommender.pipeline import Recommender
+from recommender.plan import RecommenderPlan
 from recommender.synopsis_path import SynopsisPathIndex
 from recommender.union import RetrievalPath
 from storage.json_io import read_json, write_json
@@ -170,3 +180,32 @@ def test_corrupt_processing_audit_is_treated_as_a_cache_miss(tmp_path: Path) -> 
     audit_path.write_text('{corrupt', encoding='utf-8')
 
     assert not _processed_cache_matches(audit_path, source_path, EligibilityPolicy())
+
+
+def test_recommendation_export_rebuilds_only_the_damaged_chunk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ids = tuple(range(1, 52))
+    records = tuple(canonicalize(_entry(anime_id, f'Anime {anime_id}')) for anime_id in ids)
+    bundle = FeatureBundle(np.asarray(ids, dtype=np.int64), ())
+    recommender = Recommender(
+        RecommenderInputs(canonical_frame(records), bundle),
+        RecommenderPlan(retrieval_paths=(), scoring_paths=()),
+    )
+    ranked_batches: list[tuple[int, ...]] = []
+
+    def rank(source_ids: Sequence[int], *, limit: int) -> dict[int, tuple[RecommendationItem, ...]]:
+        assert limit == 1
+        ranked_batches.append(tuple(source_ids))
+        return {source_id: (RecommendationItem(2 if source_id == 1 else 1, 0.5, ()),) for source_id in source_ids}
+
+    monkeypatch.setattr(recommender, 'recommend_batch', rank)
+    request = RecommendationChunkRequest(tmp_path, RecommendationConfig(limit=1), batch_size=50)
+    write_recommendation_chunks(recommender, records, request)
+    assert ranked_batches == [ids[:50], ids[50:]]
+    (tmp_path / 'chunk-0001.json').write_bytes(b'damaged')
+    ranked_batches.clear()
+
+    write_recommendation_chunks(recommender, records, request)
+
+    assert ranked_batches == [ids[50:]]
+    manifest = read_json(tmp_path / 'manifest.json', RecommendationChunkManifest)
+    validate_recommendation_manifest(manifest, ids, tmp_path)
