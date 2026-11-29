@@ -14,8 +14,13 @@ dependencies = [
   "polars>=2.0.0",
   "scipy>=1.14",
   "scikit-learn>=1.5",
+]
+
+[project.optional-dependencies]
+embeddings = [
   "sentence-transformers>=3.0",
   "huggingface-hub>=0.25",
+  "torch>=2.0",
 ]
 
 [build-system]
