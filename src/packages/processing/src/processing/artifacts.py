@@ -2,14 +2,11 @@
 
 import math
 from collections.abc import Iterable, Sequence
-from datetime import UTC, datetime
-from pathlib import Path
 
 import polars as pl
 
 from anime_catalogue import order_catalogue_frame
-from processing.contracts import FilterMetadata, NumericRange, ProcessingArtifactManifest
-from storage.json_io import write_json
+from processing.contracts import FilterMetadata, NumericRange
 
 NUMERIC_COLUMNS = ('score', 'year', 'episodes', 'duration_minutes')
 POSTING_COLUMNS = ('genres', 'themes', 'studios')
@@ -37,32 +34,6 @@ def build_filter_metadata(frame: pl.DataFrame) -> FilterMetadata:
         numeric_arrays=numeric_arrays,
         numeric_ranges=numeric_ranges,
     )
-
-
-def write_filter_artifacts(
-    frame: pl.DataFrame,
-    output_dir: Path,
-    *,
-    canonical_parquet: Path,
-    schema_version: str = 'search-v1',
-) -> ProcessingArtifactManifest:
-    """Validate and atomically write filter metadata plus its manifest."""
-    if not canonical_parquet.is_file():
-        raise FileNotFoundError(f'canonical Parquet does not exist: {canonical_parquet}')
-    metadata = build_filter_metadata(frame)
-    validate_filter_metadata(frame, metadata)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    (output_dir / 'artifact-manifest.json').unlink(missing_ok=True)
-    metadata_path = output_dir / 'filter-metadata.json'
-    write_json(metadata_path, metadata)
-    manifest = ProcessingArtifactManifest(
-        schema_version=schema_version,
-        fetched_date=datetime.now(UTC).isoformat(),
-        anime_count=frame.height,
-        artifacts=(('filter-metadata', metadata_path.name),),
-    )
-    write_json(output_dir / 'artifact-manifest.json', manifest)
-    return manifest
 
 
 def validate_filter_metadata(frame: pl.DataFrame, metadata: FilterMetadata) -> None:

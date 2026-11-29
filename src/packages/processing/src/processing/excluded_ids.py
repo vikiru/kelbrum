@@ -1,17 +1,14 @@
 """Curated catalogue exclusion IDs loaded from the manual JSONL registry."""
 
-from __future__ import annotations
-
 from enum import StrEnum
 from functools import lru_cache
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import msgspec
 
 from config.manual_data import manual_excluded_ids_jsonl_path
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from storage.errors import StorageError
+from storage.jsonl_io import read_jsonl
 
 
 class ExclusionReason(StrEnum):
@@ -28,43 +25,28 @@ class ExclusionRecord(msgspec.Struct, frozen=True):
     reason: ExclusionReason
 
 
-_RECORD_DECODER = msgspec.json.Decoder(ExclusionRecord)
+@lru_cache(maxsize=8)
+def _cached_load_excluded_ids(resolved_path: Path, mtime_ns: int, size: int) -> frozenset[int]:
+    del mtime_ns, size
+    try:
+        records = read_jsonl(resolved_path, ExclusionRecord)
+    except StorageError as error:
+        raise ValueError(str(error)) from error
+    return frozenset(r.id for r in records)
 
 
-@lru_cache(maxsize=4)
-def load_excluded_ids_by_reason(path: Path | None = None) -> tuple[frozenset[int], frozenset[int]]:
-    """Load curated excluded anime IDs grouped into ``(non_narrative_ids, ecchi_ids)``."""
+def get_excluded_ids(path: Path | None = None) -> frozenset[int]:
+    """Return the union of all curated excluded anime IDs."""
     registry_path = path if path is not None else manual_excluded_ids_jsonl_path()
     if not registry_path.is_file():
-        return frozenset(), frozenset()
+        return frozenset()
+    resolved = registry_path.resolve()
+    stat = resolved.stat()
+    return _cached_load_excluded_ids(resolved, stat.st_mtime_ns, stat.st_size)
 
-    non_narrative_ids: set[int] = set()
-    ecchi_ids: set[int] = set()
-    with registry_path.open('rb') as handle:
-        for line_number, raw_line in enumerate(handle, start=1):
-            stripped = raw_line.strip()
-            if not stripped:
-                continue
-            try:
-                record = _RECORD_DECODER.decode(stripped)
-            except msgspec.DecodeError as error:
-                raise ValueError(f'Invalid exclusion record at {registry_path}:{line_number}') from error
-            if record.reason is ExclusionReason.NON_NARRATIVE:
-                non_narrative_ids.add(record.id)
-            elif record.reason is ExclusionReason.EXCLUDED_ECCHI:
-                ecchi_ids.add(record.id)
-
-    return frozenset(non_narrative_ids), frozenset(ecchi_ids)
-
-
-EXCLUDED_MEDIA_IDS, EXCLUDED_ECCHI_IDS = load_excluded_ids_by_reason()
-EXCLUDED_IDS: frozenset[int] = EXCLUDED_MEDIA_IDS | EXCLUDED_ECCHI_IDS
 
 __all__ = [
-    'EXCLUDED_ECCHI_IDS',
-    'EXCLUDED_IDS',
-    'EXCLUDED_MEDIA_IDS',
     'ExclusionReason',
     'ExclusionRecord',
-    'load_excluded_ids_by_reason',
+    'get_excluded_ids',
 ]

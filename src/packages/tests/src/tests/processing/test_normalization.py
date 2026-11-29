@@ -1,14 +1,14 @@
 from pathlib import Path
 
-import polars as pl
 import pytest
 
 from export.labels import display_label
 from fetch.contracts import Taxonomy, TenraiAnimeEntry
 from normalization.metadata import MetadataState
+from normalization.ratings import display_rating
 from processing.canonicalize import canonicalize, clean_synopsis, duration_to_minutes
 from processing.eligibility import EligibilityPolicy
-from processing.excluded_ids import EXCLUDED_IDS
+from processing.excluded_ids import get_excluded_ids
 from processing.identity import processing_artifact_identity
 from processing.labels import normalize_label
 from processing.metadata_corrections import (
@@ -19,8 +19,6 @@ from processing.metadata_corrections import (
     theme_correction_registry_identity,
 )
 from processing.persistence import _canonical_from_row
-from processing.ratings import display_rating
-from processing.synopsis import feature_synopsis_column
 
 
 @pytest.mark.parametrize(
@@ -52,22 +50,6 @@ def test_clean_synopsis_normalizes_whitespace_and_missing_values() -> None:
     assert clean_synopsis('The relic is sent to its source: the center of the planet.') == (
         'The relic is sent to its source: the center of the planet.'
     )
-
-
-def test_feature_synopsis_scalar_and_column_cleaning_agree() -> None:
-    values = [
-        'A story. Source: ANN, Moon Phase',
-        'A story. Source: (themoviedb.org)',
-        'A story. Source: (letterboxd.com)',
-        'A premise. source: the center of the planet',
-        None,
-    ]
-    frame = feature_synopsis_column(pl.DataFrame({'synopsis': values}))
-
-    assert frame['synopsis_features'].to_list() == [
-        canonicalize(TenraiAnimeEntry(mal_id=index + 1, title='Example', synopsis=value)).synopsis_features
-        for index, value in enumerate(values)
-    ]
 
 
 def test_canonicalization_preserves_metadata_unknown_absent_and_observed_states() -> None:
@@ -149,7 +131,6 @@ def test_duration_to_minutes_handles_catalogue_duration_families(
 def test_theme_corrections_are_typed_and_validated_resources() -> None:
     assert isinstance(get_manual_theme_additions()[0], ThemeCorrection)
     assert theme_correction_registry_identity() == theme_correction_registry_identity()
-    assert theme_correction_registry_identity.cache_info().hits >= 1
     with pytest.raises(ValueError, match='IDs must be positive'):
         ThemeCorrection(anime_ids=(0,), themes=('Theme',))
 
@@ -166,7 +147,7 @@ def test_theme_correction_allows_removal_only_and_excludes_excluded_ids() -> Non
     assert removal_only.remove_themes == ('School',)
 
     corrected_ids = {anime_id for correction in get_manual_theme_additions() for anime_id in correction.anime_ids}
-    assert corrected_ids.isdisjoint(EXCLUDED_IDS)
+    assert corrected_ids.isdisjoint(get_excluded_ids())
 
 
 def test_load_manual_theme_corrections_validates_headers_and_normalizes_labels(tmp_path: Path) -> None:

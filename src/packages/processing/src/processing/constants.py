@@ -1,9 +1,11 @@
 """Stable processing policy constants."""
 
+from datetime import UTC, datetime
+
 from fetch.types import MediaType
 
 PROCESSING_AUDIT_SCHEMA_VERSION = 'processing-v13-manual-metadata-parquet'
-DEFAULT_MAX_YEAR = 2026
+DEFAULT_MAX_YEAR = datetime.now(UTC).year
 DEFAULT_ALLOWED_TYPES = frozenset({MediaType.TV, MediaType.ONA, MediaType.MOVIE})
 DEFAULT_EXCLUDED_GENRE_IDS = frozenset({12, 49})
 DEFAULT_MIN_MOVIE_DURATION_MINUTES = 20
