@@ -8,9 +8,7 @@ from pathlib import Path
 IMPLEMENTATION_PACKAGES = (
     'anime_catalogue',
     'config',
-    'export',
     'features',
-    'fetch',
     'graph',
     'normalization',
     'pipeline',
@@ -35,6 +33,9 @@ def current_implementation_identity() -> str:
     return derive_implementation_identity(source_roots, lockfile)
 
 
+_IGNORED_IDENTITY_FILES = frozenset({'tag_definitions.py'})
+
+
 def derive_implementation_identity(source_roots: Mapping[str, Path], lockfile: Path | None) -> str:
     """Hash source paths/content and a lockfile without depending on mtimes."""
     digest = sha256()
@@ -42,6 +43,8 @@ def derive_implementation_identity(source_roots: Mapping[str, Path], lockfile: P
         if not root.is_dir():
             raise ValueError(f'implementation source root does not exist: {package}')
         for path in sorted(root.rglob('*.py'), key=lambda item: item.relative_to(root).as_posix()):
+            if path.name in _IGNORED_IDENTITY_FILES:
+                continue
             digest.update(f'{package}/{path.relative_to(root).as_posix()}'.encode())
             digest.update(b'\0')
             digest.update(path.read_bytes())
