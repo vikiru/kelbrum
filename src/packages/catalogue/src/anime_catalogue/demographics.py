@@ -1,7 +1,8 @@
-"""Audience demographic compatibility graph and age rating content levels.
+"""Audience demographic piecewise affinity and ordinal age-rating severity levels.
 
-Replaces string comparisons and boolean flags with an explicit compatibility matrix
-and ordinal content levels (0 = G to 4 = R+).
+Demographic is treated as a soft editorial tie-breaker (neutral when missing, since
+62.8% of the catalogue has no MAL demographic), while ContentSeverityLevel provides
+the ordinal age-rating scale consumed by RatingPolicy.
 """
 
 from enum import IntEnum, StrEnum
@@ -13,6 +14,8 @@ from normalization.ratings import RatingClass, normalize_rating
 
 
 class Demographic(StrEnum):
+    """Canonical MAL manga-magazine demographic cohorts."""
+
     KIDS = 'Kids'
     SHOUNEN = 'Shounen'
     SHOUJO = 'Shoujo'
@@ -22,13 +25,13 @@ class Demographic(StrEnum):
 
 
 class ContentSeverityLevel(IntEnum):
-    """Ordinal content ceiling."""
+    """Ordinal age-rating ceiling from universal (0) to explicit (4)."""
 
-    LEVEL_0_UNIVERSAL = 0  # G, all ages
+    LEVEL_0_UNIVERSAL = 0  # G
     LEVEL_1_GUIDANCE = 1  # PG
     LEVEL_2_TEEN = 2  # PG-13
-    LEVEL_3_MATURE = 3  # R-17+ (Intense Violence / Horror)
-    LEVEL_4_EXPLICIT = 4  # R+ (Mild Nudity / Explicit)
+    LEVEL_3_MATURE = 3  # R-17+
+    LEVEL_4_EXPLICIT = 4  # R+ / Rx
 
 
 RATING_CLASS_TO_LEVEL: Final[dict[RatingClass, ContentSeverityLevel]] = {
@@ -42,81 +45,65 @@ RATING_CLASS_TO_LEVEL: Final[dict[RatingClass, ContentSeverityLevel]] = {
 
 NEUTRAL_DEMOGRAPHIC_AFFINITY: Final[float] = 1.0
 
-# Cross-demographic audience resonance matrix S(anchor, candidate) in [0.0, 1.0]
+# Piecewise demographic tie-breaker matrix: rewards same/adjacent cohorts gently
+# without penalizing cross-magazine pairs (e.g. Seinen PG-13 <-> Shounen PG-13).
 DEMOGRAPHIC_AFFINITY: Final[dict[Demographic, dict[Demographic, float]]] = {
     Demographic.SHOUJO: {
-        Demographic.SHOUJO: 1.0,
-        Demographic.JOSEI: 0.85,
-        Demographic.KIDS: 0.50,
-        Demographic.SHOUNEN: 0.40,
-        Demographic.SEINEN: 0.25,
+        Demographic.SHOUJO: 1.03,
+        Demographic.JOSEI: 1.02,
+        Demographic.SHOUNEN: 1.00,
+        Demographic.SEINEN: 0.99,
+        Demographic.KIDS: 0.95,
     },
     Demographic.JOSEI: {
-        Demographic.JOSEI: 1.0,
-        Demographic.SHOUJO: 0.85,
-        Demographic.SEINEN: 0.65,
-        Demographic.SHOUNEN: 0.25,
-        Demographic.KIDS: 0.10,
+        Demographic.JOSEI: 1.03,
+        Demographic.SHOUJO: 1.02,
+        Demographic.SEINEN: 1.00,
+        Demographic.SHOUNEN: 0.99,
+        Demographic.KIDS: 0.85,
     },
     Demographic.SHOUNEN: {
-        Demographic.SHOUNEN: 1.0,
-        Demographic.SEINEN: 0.80,
-        Demographic.KIDS: 0.50,
-        Demographic.SHOUJO: 0.40,
-        Demographic.JOSEI: 0.25,
+        Demographic.SHOUNEN: 1.03,
+        Demographic.SEINEN: 1.02,
+        Demographic.SHOUJO: 1.00,
+        Demographic.JOSEI: 0.99,
+        Demographic.KIDS: 0.95,
     },
     Demographic.SEINEN: {
-        Demographic.SEINEN: 1.0,
-        Demographic.SHOUNEN: 0.80,
-        Demographic.JOSEI: 0.65,
-        Demographic.SHOUJO: 0.25,
-        Demographic.KIDS: 0.10,
+        Demographic.SEINEN: 1.03,
+        Demographic.SHOUNEN: 1.02,
+        Demographic.JOSEI: 1.00,
+        Demographic.SHOUJO: 0.99,
+        Demographic.KIDS: 0.85,
     },
     Demographic.KIDS: {
-        Demographic.KIDS: 1.0,
-        Demographic.SHOUNEN: 0.50,
-        Demographic.SHOUJO: 0.50,
-        Demographic.SEINEN: 0.10,
-        Demographic.JOSEI: 0.10,
+        Demographic.KIDS: 1.03,
+        Demographic.SHOUNEN: 0.95,
+        Demographic.SHOUJO: 0.95,
+        Demographic.SEINEN: 0.85,
+        Demographic.JOSEI: 0.85,
     },
 }
 
 
 @lru_cache(maxsize=64)
-def parse_demographic(value: str) -> Demographic:
+def parse_demographic(value: str | None) -> Demographic:
+    """Parse a raw demographic label into a canonical Demographic enum."""
+    if not value:
+        return Demographic.UNKNOWN
     canonical = DEMOGRAPHIC_LABELS.get(value.strip().casefold())
     return Demographic(canonical) if canonical is not None else Demographic.UNKNOWN
 
 
 def get_content_severity_level(rating_str: str) -> ContentSeverityLevel:
+    """Map a raw age-rating string to its ordinal ContentSeverityLevel."""
     return RATING_CLASS_TO_LEVEL.get(normalize_rating(rating_str), ContentSeverityLevel.LEVEL_2_TEEN)
 
 
-def is_fatal_content_severity_mismatch(
-    anchor_level: ContentSeverityLevel,
-    candidate_level: ContentSeverityLevel,
-    anchor_is_pure_dark: bool = False,
-) -> bool:
-    """Return True if candidate content level fatally contradicts anchor at retrieval.
-
-    Rule:
-      - Level 0 (G / Universal) anchor strictly excludes Level 3 & Level 4 (R / R+).
-      - Dark/threat anchor (Level 3+) strictly excludes Level 0 (G / Universal).
-      - Between Level 1 (PG), Level 2 (PG-13), and Level 3 (R-17+): NEVER fatally exclude;
-        allow tone and narrative similarity to govern ranking.
-    """
-    if (
-        anchor_level == ContentSeverityLevel.LEVEL_0_UNIVERSAL
-        and candidate_level >= ContentSeverityLevel.LEVEL_3_MATURE
-    ):
-        return True
-    return bool(anchor_is_pure_dark and candidate_level == ContentSeverityLevel.LEVEL_0_UNIVERSAL)
-
-
 def compute_demographic_affinity_multiplier(anchor_demographic: str, candidate_demographic: str) -> float:
-    """Return continuous demographic affinity multiplier in [0.1, 1.0]."""
+    """Return the piecewise demographic tie-breaker multiplier (1.00 when either is Unknown)."""
     anchor = parse_demographic(anchor_demographic)
     candidate = parse_demographic(candidate_demographic)
     if anchor is Demographic.UNKNOWN or candidate is Demographic.UNKNOWN:
         return NEUTRAL_DEMOGRAPHIC_AFFINITY
-    return DEMOGRAPHIC_AFFINITY[anchor].get(candidate, NEUTRAL_DEMOGRAPHIC_AFFINITY)
+    return DEMOGRAPHIC_AFFINITY.get(anchor, {}).get(candidate, NEUTRAL_DEMOGRAPHIC_AFFINITY)

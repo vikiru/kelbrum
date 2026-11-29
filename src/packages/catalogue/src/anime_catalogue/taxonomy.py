@@ -7,21 +7,22 @@ labels between fields or change catalogue annotations.
 """
 
 import re
-from enum import StrEnum
+from enum import Enum, StrEnum
+from functools import lru_cache
 from typing import Final
 
 
 class Genre(StrEnum):
+    """Canonical MyAnimeList genre taxonomy."""
+
     ACTION = 'action'
     ADVENTURE = 'adventure'
     AVANT_GARDE = 'avant_garde'
     AWARD_WINNING = 'award_winning'
     BOYS_LOVE = 'boys_love'
     COMEDY = 'comedy'
-    DETECTIVE = 'detective'
     DRAMA = 'drama'
     ECCHI = 'ecchi'
-    EDUCATIONAL = 'educational'
     FANTASY = 'fantasy'
     GIRLS_LOVE = 'girls_love'
     GOURMET = 'gourmet'
@@ -36,6 +37,8 @@ class Genre(StrEnum):
 
 
 class Theme(StrEnum):
+    """Canonical MyAnimeList theme taxonomy."""
+
     ADULT_CAST = 'adult_cast'
     ANTHROPOMORPHIC = 'anthropomorphic'
     CGDCT = 'cgdct'
@@ -47,7 +50,6 @@ class Theme(StrEnum):
     EDUCATIONAL = 'educational'
     GAG_HUMOR = 'gag_humor'
     GORE = 'gore'
-    GOURMET = 'gourmet'
     HAREM = 'harem'
     HIGH_STAKES_GAME = 'high_stakes_game'
     HISTORICAL = 'historical'
@@ -58,7 +60,6 @@ class Theme(StrEnum):
     LOVE_POLYGON = 'love_polygon'
     LOVE_STATUS_QUO = 'love_status_quo'
     MAGICAL_GENDER_SHIFT = 'magical_gender_shift'
-    MAGICAL_SEX_SHIFT = 'magical_sex_shift'
     MAHOU_SHOUJO = 'mahou_shoujo'
     MARTIAL_ARTS = 'martial_arts'
     MECHA = 'mecha'
@@ -78,11 +79,9 @@ class Theme(StrEnum):
     SAMURAI = 'samurai'
     SCHOOL = 'school'
     SHOWBIZ = 'showbiz'
-    SLICE_OF_LIFE = 'slice_of_life'
     SPACE = 'space'
     STRATEGY_GAME = 'strategy_game'
     SUPER_POWER = 'super_power'
-    SUPERNATURAL = 'supernatural'
     SURVIVAL = 'survival'
     TEAM_SPORTS = 'team_sports'
     TIME_TRAVEL = 'time_travel'
@@ -94,30 +93,182 @@ class Theme(StrEnum):
     WORKPLACE = 'workplace'
 
 
-SETTING_BACKDROP_THEMES: Final[frozenset[Theme]] = frozenset(
+class GenreSalienceTier(float, Enum):
+    """Curated narrative specificity tiers for genre similarity weighting."""
+
+    SPECIFIC_IDENTITY = 1.30
+    CORE_MID_BROAD = 0.85
+    UMBRELLA = 0.45
+    CONTENT_DESCRIPTOR = 0.35
+    EXCLUDED_META = 0.00
+
+
+class ThemeSalienceTier(float, Enum):
+    """Curated narrative specificity tiers for theme similarity weighting."""
+
+    CORE_PREMISE = 1.40
+    SUBGENRE_MOTIF = 1.00
+    SETTING_BACKDROP = 0.45
+    CONTENT_DESCRIPTOR = 0.35
+
+
+UMBRELLA_GENRES: Final[frozenset[Genre]] = frozenset(
     {
-        Theme.SCHOOL,
-        Theme.HISTORICAL,
-        Theme.WORKPLACE,
-        Theme.OTAKU_CULTURE,
-        Theme.CHILDCARE,
-        Theme.ADULT_CAST,
-        Theme.IDOLS_FEMALE,
-        Theme.IDOLS_MALE,
-        Theme.MUSIC,
-        Theme.MECHA,
+        Genre.ACTION,
+        Genre.COMEDY,
+        Genre.DRAMA,
+        Genre.FANTASY,
     }
 )
+
+SPECIFIC_IDENTITY_GENRES: Final[frozenset[Genre]] = frozenset(
+    {
+        Genre.AVANT_GARDE,
+        Genre.BOYS_LOVE,
+        Genre.GIRLS_LOVE,
+        Genre.GOURMET,
+        Genre.HORROR,
+        Genre.MYSTERY,
+        Genre.SPORTS,
+        Genre.SUSPENSE,
+    }
+)
+
+CORE_MID_BROAD_GENRES: Final[frozenset[Genre]] = frozenset(
+    {
+        Genre.ADVENTURE,
+        Genre.ROMANCE,
+        Genre.SCI_FI,
+        Genre.SLICE_OF_LIFE,
+        Genre.SUPERNATURAL,
+    }
+)
+
+CONTENT_DESCRIPTOR_GENRES: Final[frozenset[Genre]] = frozenset({Genre.ECCHI})
+EXCLUDED_META_GENRES: Final[frozenset[Genre]] = frozenset({Genre.AWARD_WINNING})
+
+GENRE_SALIENCE: Final[dict[Genre, float]] = {
+    **dict.fromkeys(SPECIFIC_IDENTITY_GENRES, GenreSalienceTier.SPECIFIC_IDENTITY.value),
+    **dict.fromkeys(CORE_MID_BROAD_GENRES, GenreSalienceTier.CORE_MID_BROAD.value),
+    **dict.fromkeys(UMBRELLA_GENRES, GenreSalienceTier.UMBRELLA.value),
+    **dict.fromkeys(CONTENT_DESCRIPTOR_GENRES, GenreSalienceTier.CONTENT_DESCRIPTOR.value),
+    **dict.fromkeys(EXCLUDED_META_GENRES, GenreSalienceTier.EXCLUDED_META.value),
+}
+
+CORE_PREMISE_THEMES: Final[frozenset[Theme]] = frozenset(
+    {
+        Theme.CGDCT,
+        Theme.COMBAT_SPORTS,
+        Theme.DETECTIVE,
+        Theme.HIGH_STAKES_GAME,
+        Theme.IDOLS_FEMALE,
+        Theme.IDOLS_MALE,
+        Theme.ISEKAI,
+        Theme.IYASHIKEI,
+        Theme.MAHOU_SHOUJO,
+        Theme.MECHA,
+        Theme.MEDICAL,
+        Theme.MUSIC,
+        Theme.ORGANIZED_CRIME,
+        Theme.PSYCHOLOGICAL,
+        Theme.RACING,
+        Theme.REINCARNATION,
+        Theme.SAMURAI,
+        Theme.STRATEGY_GAME,
+        Theme.SURVIVAL,
+        Theme.TEAM_SPORTS,
+        Theme.TIME_TRAVEL,
+        Theme.URBAN_FANTASY,
+        Theme.VAMPIRE,
+        Theme.VILLAINESS,
+    }
+)
+
+SUBGENRE_MOTIF_THEMES: Final[frozenset[Theme]] = frozenset(
+    {
+        Theme.ANTHROPOMORPHIC,
+        Theme.CROSSDRESSING,
+        Theme.DELINQUENTS,
+        Theme.EDUCATIONAL,
+        Theme.GAG_HUMOR,
+        Theme.HAREM,
+        Theme.LOVE_POLYGON,
+        Theme.LOVE_STATUS_QUO,
+        Theme.MAGICAL_GENDER_SHIFT,
+        Theme.MARTIAL_ARTS,
+        Theme.MILITARY,
+        Theme.MYTHOLOGY,
+        Theme.PARODY,
+        Theme.PERFORMING_ARTS,
+        Theme.PETS,
+        Theme.REVERSE_HAREM,
+        Theme.SHOWBIZ,
+        Theme.SUPER_POWER,
+        Theme.VIDEO_GAME,
+        Theme.VISUAL_ARTS,
+    }
+)
+
+SETTING_BACKDROP_THEMES: Final[frozenset[Theme]] = frozenset(
+    {
+        Theme.ADULT_CAST,
+        Theme.CHILDCARE,
+        Theme.HISTORICAL,
+        Theme.OTAKU_CULTURE,
+        Theme.SCHOOL,
+        Theme.SPACE,
+        Theme.WORKPLACE,
+    }
+)
+
+CONTENT_DESCRIPTOR_THEMES: Final[frozenset[Theme]] = frozenset({Theme.GORE})
+
+THEME_SALIENCE: Final[dict[Theme, float]] = {
+    **dict.fromkeys(CORE_PREMISE_THEMES, ThemeSalienceTier.CORE_PREMISE.value),
+    **dict.fromkeys(SUBGENRE_MOTIF_THEMES, ThemeSalienceTier.SUBGENRE_MOTIF.value),
+    **dict.fromkeys(SETTING_BACKDROP_THEMES, ThemeSalienceTier.SETTING_BACKDROP.value),
+    **dict.fromkeys(CONTENT_DESCRIPTOR_THEMES, ThemeSalienceTier.CONTENT_DESCRIPTOR.value),
+}
+
+
+def get_genre_salience(value: str | Genre) -> float:
+    """Return the curated salience weight for a genre label."""
+    parsed = safe_parse_genre(value)
+    if parsed is None:
+        return GenreSalienceTier.CORE_MID_BROAD.value
+    return GENRE_SALIENCE[parsed]
+
+
+def get_theme_salience(value: str | Theme) -> float:
+    """Return the curated salience weight for a theme label."""
+    parsed = safe_parse_theme(value)
+    if parsed is None:
+        return ThemeSalienceTier.SUBGENRE_MOTIF.value
+    return THEME_SALIENCE[parsed]
 
 
 _LABEL_SEPARATOR = re.compile(r'[^a-z0-9]+')
 
 
+@lru_cache(maxsize=256)
 def parse_genre(value: str | Genre) -> Genre:
     return _parse_label(value, Genre)
 
 
+@lru_cache(maxsize=256)
 def parse_theme(value: str | Theme) -> Theme:
+    if isinstance(value, Theme):
+        return value
+    if isinstance(value, StrEnum):
+        raise TypeError(f'theme label belongs to another enum: {value!r}')
+    if isinstance(value, str):
+        normalized = _LABEL_SEPARATOR.sub('_', value.strip().casefold()).strip('_')
+        if 'magical' in normalized and 'shift' in normalized:
+            return Theme.MAGICAL_GENDER_SHIFT
+        try:
+            return Theme(normalized)
+        except ValueError as error:
+            raise ValueError(f'unsupported theme label: {value!r}') from error
     return _parse_label(value, Theme)
 
 

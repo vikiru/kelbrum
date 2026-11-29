@@ -36,7 +36,7 @@ def test_unknown_and_wrong_field_labels_are_rejected() -> None:
     with pytest.raises(ValueError, match='theme'):
         parse_theme('action')
     with pytest.raises(TypeError, match='genre'):
-        parse_genre(Theme.GOURMET)
+        parse_genre(Theme.SCHOOL)
     with pytest.raises(TypeError, match='theme'):
         parse_theme(Genre.SLICE_OF_LIFE)
 

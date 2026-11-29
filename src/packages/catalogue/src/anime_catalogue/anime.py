@@ -8,40 +8,6 @@ import polars as pl
 from anime_catalogue.taxonomy import Genre, Theme, parse_genre, parse_theme
 
 
-class AnimeEntry(msgspec.Struct, frozen=True):
-    """Immutable local view of one catalogue entry with entry-level semantics."""
-
-    anime_id: int
-    title: str
-    genres: tuple[Genre, ...]
-    themes: tuple[Theme, ...]
-    demographics: tuple[str, ...]
-    rating: str
-    synopsis_features: str
-
-    def __post_init__(self) -> None:
-        if any(not isinstance(label, Genre) for label in self.genres):
-            raise TypeError('entry genres must contain Genre members')
-        if any(not isinstance(label, Theme) for label in self.themes):
-            raise TypeError('entry themes must contain Theme members')
-
-    def preferred_title(self) -> str:
-        """Return the display title selected for this entry."""
-        return self.title
-
-    def genre_names(self) -> tuple[str, ...]:
-        """Return the normalized genre labels for this entry."""
-        return tuple(genre.value for genre in self.genres)
-
-    def theme_names(self) -> tuple[str, ...]:
-        """Return the normalized theme labels for this entry."""
-        return tuple(theme.value for theme in self.themes)
-
-    def has_synopsis(self) -> bool:
-        """Return whether this entry has usable synopsis text."""
-        return bool(self.synopsis_features.strip())
-
-
 class AnimeCatalogue(msgspec.Struct, frozen=True):
     """Stable row-aligned catalogue facts used by downstream components."""
 
@@ -81,10 +47,16 @@ class AnimeCatalogue(msgspec.Struct, frozen=True):
         rating_column = 'rating_class' if 'rating_class' in frame.columns else 'rating'
         if rating_column not in frame.columns:
             raise ValueError('catalogue frame is missing rating or rating_class')
-        anime_ids = tuple(int(value) for value in frame['mal_id'].to_list())
+        raw_ids = frame['mal_id'].to_list()
+        if any(value is None or isinstance(value, bool) for value in raw_ids):
+            raise ValueError('catalogue mal_id values must be positive integers')
+        anime_ids = tuple(int(value) for value in raw_ids)
+        raw_titles = frame['title'].to_list()
+        if any(value is None for value in raw_titles):
+            raise ValueError('catalogue title values cannot be null')
         return cls(
             anime_ids=anime_ids,
-            titles=tuple(str(value) for value in frame['title'].to_list()),
+            titles=tuple(str(value) for value in raw_titles),
             genres=tuple(
                 tuple(parse_genre(label) for label in row) for row in _tuple_columns(frame['genres'].to_list())
             ),
@@ -100,43 +72,6 @@ class AnimeCatalogue(msgspec.Struct, frozen=True):
     @property
     def row_count(self) -> int:
         return len(self.anime_ids)
-
-    def row_for_id(self, anime_id: int) -> int:
-        try:
-            return self.index_by_id[anime_id]
-        except KeyError as error:
-            raise KeyError(f'anime ID not found in catalogue: {anime_id}') from error
-
-    def id_for_row(self, row: int) -> int:
-        try:
-            return self.anime_ids[row]
-        except IndexError as error:
-            raise IndexError(f'catalogue row out of range: {row}') from error
-
-    def title_for_id(self, anime_id: int) -> str:
-        return self.titles[self.row_for_id(anime_id)]
-
-    def entry_for_id(self, anime_id: int) -> AnimeEntry:
-        """Return one local entry view without materializing the collection."""
-        return self.entry_for_row(self.row_for_id(anime_id))
-
-    def entry_for_row(self, row: int) -> AnimeEntry:
-        """Return one local entry view by aligned row number."""
-        try:
-            return AnimeEntry(
-                anime_id=self.anime_ids[row],
-                title=self.titles[row],
-                genres=self.genres[row],
-                themes=self.themes[row],
-                demographics=self.demographics[row],
-                rating=self.ratings[row],
-                synopsis_features=self.synopsis_features[row],
-            )
-        except IndexError as error:
-            raise IndexError(f'catalogue row out of range: {row}') from error
-
-    def synopsis_available(self, anime_id: int) -> bool:
-        return bool(self.synopsis_features[self.row_for_id(anime_id)].strip())
 
     def validate_aligned_ids(self, aligned_ids: Sequence[int], *, source_name: str = 'aligned data') -> None:
         """Reject feature or cache rows that do not use this catalogue's ID order."""
@@ -162,4 +97,6 @@ def order_catalogue_frame(frame: pl.DataFrame) -> pl.DataFrame:
     """Return the canonical stable MAL-ID row order used by downstream stores."""
     if 'mal_id' not in frame.columns:
         raise ValueError('catalogue frame is missing mal_id')
+    if frame.get_column('mal_id').is_sorted():
+        return frame
     return frame.sort('mal_id')
