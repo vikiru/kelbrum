@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
 
-import { AnimeCardItemSchema, AnimeSearchIndexSchema, type AnimeCardItem } from '@/entities/anime/model/anime-schema';
+import { AnimeSearchIndexSchema, type AnimeCardItem } from '@/entities/anime/model/anime-schema';
 
 interface SearchMetadataRecord {
   score: number | null;
@@ -42,21 +42,23 @@ export interface SearchFilterOptions {
 }
 
 export function loadSearchCatalogue(): Promise<SearchCatalogueItem[]> {
-  searchCataloguePromise ??= fetchSearchMetadata().then((metadata) =>
-    Object.values(metadata).map((rawItem) => {
-      const item = AnimeCardItemSchema.parse(rawItem);
-      return {
-        ...item,
-        type: rawItem.type,
-        rating: rawItem.rating,
-        episodes: rawItem.episodes,
-        genres: rawItem.genres,
-        themes: rawItem.themes,
-        demographics: rawItem.demographics,
-      };
-    }),
+  if (searchCataloguePromise) return searchCataloguePromise;
+  const promise = fetchSearchMetadata().then((metadata) =>
+    Object.entries(metadata).map(([id, item]) => ({
+      ...item,
+      malId: Number(id),
+      titleEnglish: item.titleEnglish ?? null,
+      titleJapanese: item.titleJapanese ?? null,
+      type: item.type,
+      rating: item.rating,
+      episodes: item.episodes,
+      genres: item.genres,
+      themes: item.themes,
+      demographics: item.demographics,
+    })),
   );
-  return searchCataloguePromise;
+  searchCataloguePromise = promise;
+  return promise;
 }
 
 export async function loadSearchFilterOptions(): Promise<SearchFilterOptions> {

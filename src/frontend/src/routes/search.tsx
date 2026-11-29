@@ -1,15 +1,17 @@
 import { createFileRoute } from '@tanstack/react-router';
 
+import { loadFilterIndex } from '@/features/search/lib/search-filter-index';
 import {
   getSearchCatalogueQueryOptions,
   getSearchFilterOptionsQueryOptions,
 } from '@/features/search/model/search-catalogue';
-import { SearchScreen } from '@/features/search/ui/search-page';
+import { SearchScreen } from '@/pages/search/SearchPage';
 
 export const Route = createFileRoute('/search')({
   loader: async ({ context }) => {
     if (typeof window === 'undefined') return;
     await Promise.all([
+      loadFilterIndex(),
       context.queryClient.ensureQueryData(getSearchCatalogueQueryOptions()),
       context.queryClient.ensureQueryData(getSearchFilterOptionsQueryOptions()),
     ]);

@@ -5,12 +5,9 @@ import type { SearchFilters } from '@/features/search/hooks/use-search-filters';
 import type { SearchCatalogueItem } from '@/features/search/model/search-catalogue';
 import type { SearchSort } from '@/features/search/model/search-types';
 
-import {
-  getIndexedFilterIds,
-  intersectIds,
-  matchesNumericRange,
-  resolveNumericFilterRanges,
-} from '@/features/search/lib/search-filter-index';
+import { getIndexedFilterIds, intersectIds } from '@/features/search/lib/search-filter-index';
+
+const TITLE_COLLATOR = new Intl.Collator('en-US');
 
 interface SearchResultsOptions {
   catalogue: readonly SearchCatalogueItem[];
@@ -42,27 +39,15 @@ export function useSearchResults(options: SearchResultsOptions): SearchResultSet
       filters.episodeRange,
     );
     const candidateIds = matchingIds ? intersectIds(filterIds, matchingIds) : filterIds;
-    const [scoreFilter, yearFilter, episodesFilter] = resolveNumericFilterRanges(
-      filters.scoreRange,
-      filters.yearRange,
-      filters.episodeRange,
-    );
 
-    const results = [...candidateIds]
-      .map((id) => catalogueById.get(id))
-      .filter((item): item is SearchCatalogueItem => item !== undefined)
-      .filter(
-        (item) =>
-          (filters.type === 'all' || item.type === filters.type) &&
-          (filters.rating === 'all' || item.rating === filters.rating) &&
-          (filters.demographic === 'all' || item.demographics.includes(filters.demographic)) &&
-          filters.genres.every((value) => item.genres.includes(value)) &&
-          filters.themes.every((value) => item.themes.includes(value)) &&
-          matchesNumericRange(item.score, scoreFilter.minimum, scoreFilter.maximum, scoreFilter.enabled) &&
-          matchesNumericRange(item.year, yearFilter.minimum, yearFilter.maximum, yearFilter.enabled) &&
-          matchesNumericRange(item.episodes, episodesFilter.minimum, episodesFilter.maximum, episodesFilter.enabled),
-      )
-      .toSorted((a, b) => compareAnime(a, b, sort));
+    const matchedItems: SearchCatalogueItem[] = [];
+    for (const id of candidateIds) {
+      const item = catalogueById.get(id);
+      if (item !== undefined) {
+        matchedItems.push(item);
+      }
+    }
+    const results = matchedItems.toSorted((a, b) => compareAnime(a, b, sort));
 
     return { items: results, total: results.length };
   }, [catalogueById, filters, indexedIds, query, sort]);
@@ -70,7 +55,7 @@ export function useSearchResults(options: SearchResultsOptions): SearchResultSet
 
 function compareAnime(a: AnimeCardItem, b: AnimeCardItem, sort: SearchSort): number {
   const direction = sort.endsWith('asc') ? 1 : -1;
-  if (sort.startsWith('title')) return direction * a.title.localeCompare(b.title);
+  if (sort.startsWith('title')) return direction * TITLE_COLLATOR.compare(a.title, b.title);
   if (sort.startsWith('year')) return compareNullableNumber(a.year, b.year, direction);
   return compareNullableNumber(a.score, b.score, direction);
 }

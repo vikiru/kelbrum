@@ -14,12 +14,19 @@ export function useSearchScreenState() {
   const filterState = useSearchFilters();
   const paginationState = useSearchPagination();
   const viewState = useSearchViewState();
-  const [sort, setSort] = useState<SearchSort>('score-desc');
+  const [sort, setSortState] = useState<SearchSort>('score-desc');
   const catalogueState = useSearchCatalogue();
   const searchIndex = useSearchIndex(queryState.deferredQuery, catalogueState.catalogue.length);
   const { setQuery: updateQuery, resetQuery } = queryState;
   const { setFilters: updateFilters, updateFilter: updateFilterState, resetFilters } = filterState;
   const { resetPage, setPageSize: updatePageSize } = paginationState;
+  const setSort = useCallback(
+    (nextSort: SearchSort) => {
+      setSortState(nextSort);
+      resetPage();
+    },
+    [resetPage],
+  );
   const setQuery = useCallback(
     (query: string) => {
       updateQuery(query);
@@ -53,7 +60,7 @@ export function useSearchScreenState() {
     resetFilters();
     setSort('score-desc');
     resetPage();
-  }, [resetFilters, resetPage, resetQuery]);
+  }, [resetFilters, resetPage, resetQuery, setSort]);
 
   return {
     query: queryState.query,

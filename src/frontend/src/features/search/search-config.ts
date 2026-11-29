@@ -21,6 +21,5 @@ export const searchIndexOptions = {
   document: {
     id: 'id',
     index: ['text'],
-    store: ['id', 'text'],
   },
 } satisfies DocumentOptions<AnimeSearchHit>;
