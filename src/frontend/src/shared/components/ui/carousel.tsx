@@ -76,7 +76,7 @@ function Carousel({
   }
 
   React.useEffect(() => {
-    if (!api) return;
+    if (!api) return undefined;
     function onSelect(carouselApi: CarouselApi) {
       if (!carouselApi) return;
       setCanScrollPrev(carouselApi.canScrollPrev());
