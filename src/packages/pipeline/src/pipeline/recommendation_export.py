@@ -39,6 +39,7 @@ def export_catalogue_stage(
         records,
         full_entries=full_entries,
         recommendation_chunks=recommendation_path,
+        validated_recommendation_manifest=manifest,
         provenance=provenance,
         output_dir=output_dir,
         featured_paths=featured_paths,

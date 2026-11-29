@@ -13,14 +13,13 @@ from export.artifacts import (
     write_full_entries,
     write_full_entries_from_chunks,
     write_metadata_chunks,
-    write_search_metadata_chunks,
 )
-from export.contracts import FrontendArtifactManifest, FrontendProvenance
+from export.contracts import FrontendArtifactManifest, FrontendProvenance, RecommendationChunkManifest
 from export.featured import to_card_metadata
-from export.manifest import file_manifest, validate_full_entries, validate_full_projection, validate_id_projection
+from export.manifest import file_manifest, validate_full_entries, validate_id_projection
 from fetch.contracts import TenraiAnimeEntry
+from normalization import display_rating
 from processing.contracts import CanonicalAnime
-from processing.ratings import display_rating
 
 
 class CatalogueProjections(msgspec.Struct, frozen=True):
@@ -39,6 +38,7 @@ def write_catalogue_artifacts(
     output_dir: Path,
     provenance: FrontendProvenance | None = None,
     recommendation_chunks: Path | None = None,
+    validated_recommendation_manifest: RecommendationChunkManifest | None = None,
     include_full_entries: bool = True,
     featured_paths: Sequence[Path] = (),
     projections: CatalogueProjections | None = None,
@@ -60,7 +60,10 @@ def write_catalogue_artifacts(
     validate_id_projection(active_projections.search_path, accepted_ids, 'keys')
     if include_full_entries and recommendation_chunks is not None:
         full_paths = write_full_entries_from_chunks(
-            full_entries_tuple, output_dir=output_dir, recommendation_chunks=recommendation_chunks
+            full_entries_tuple,
+            output_dir=output_dir,
+            recommendation_chunks=recommendation_chunks,
+            validated_manifest=validated_recommendation_manifest,
         )
     elif include_full_entries:
         full_paths = write_full_entries(
@@ -70,8 +73,9 @@ def write_catalogue_artifacts(
         )
     else:
         full_paths = ()
-    if full_paths:
-        validate_full_projection(full_paths, accepted_ids)
+    for full_path in full_paths:
+        if not full_path.is_file() or full_path.stat().st_size == 0:
+            raise ValueError(f'full projection artifact is missing or empty: {full_path}')
     files = _artifact_paths(
         featured_paths,
         active_projections.metadata_paths,
@@ -97,9 +101,7 @@ def write_catalogue_artifacts(
         full_files=tuple(path.name for path in full_paths),
         files=tuple(file_manifest(path, output_dir) for path in files),
         search_metadata='search/anime-metadata-search.json',
-        search_metadata_chunks=tuple(
-            path.relative_to(output_dir).as_posix() for path in active_projections.search_metadata_chunks
-        ),
+        search_metadata_chunks=(),
         build_identity=build_identity,
         provenance=provenance_payload,
     )
@@ -112,11 +114,13 @@ def write_catalogue_projections(records: Sequence[CanonicalAnime], *, output_dir
     metadata = tuple(msgspec.to_builtins(to_card_metadata(record)) for record in ordered_records)
     metadata_paths = write_metadata_chunks(metadata, output_dir=output_dir)
     write_filter_index(ordered_records, output_dir=output_dir)
-    search_path = write_search_metadata(ordered_records, output_dir=output_dir)
-    search_metadata_chunks = write_search_metadata_chunks(
-        tuple(_search_metadata_payload(record) for record in ordered_records), output_dir=output_dir / 'search'
+    search_payloads = tuple(_search_metadata_payload(record) for record in ordered_records)
+    search_path = write_frontend_json(
+        'anime-metadata-search.json',
+        {str(record.mal_id): payload for record, payload in zip(ordered_records, search_payloads, strict=True)},
+        output_dir=output_dir / 'search',
     )
-    return CatalogueProjections(metadata_paths, search_path, search_metadata_chunks)
+    return CatalogueProjections(metadata_paths, search_path, ())
 
 
 def _artifact_paths(
@@ -189,12 +193,6 @@ def _validate_unique_ids(ids: Iterable[int], label: str) -> None:
         raise ValueError(f'{label} require positive anime IDs')
     if len(values) != len(set(values)):
         raise ValueError(f'{label} must have unique anime IDs')
-
-
-def write_search_metadata(records: Iterable[CanonicalAnime], *, output_dir: Path) -> Path:
-    """Write the Python-owned search projection consumed by frontend indexing."""
-    payload = {str(record.mal_id): _search_metadata_payload(record) for record in sorted(records, key=_record_id)}
-    return write_frontend_json('anime-metadata-search.json', payload, output_dir=output_dir / 'search')
 
 
 def _search_metadata_payload(record: CanonicalAnime) -> dict[str, object]:

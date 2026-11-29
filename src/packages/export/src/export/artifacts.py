@@ -1,7 +1,6 @@
 """Domain-specific frontend artifact projections."""
 
 from collections.abc import Iterable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import msgspec
@@ -9,7 +8,6 @@ import msgspec
 from export.constants import (
     DEFAULT_FULL_ENTRY_CHUNK_SIZE,
     DEFAULT_METADATA_CHUNK_SIZE,
-    DEFAULT_SEARCH_METADATA_CHUNK_SIZE,
     FILTER_CATEGORICAL_FIELDS,
     FILTER_NUMERIC_FIELDS,
     MAX_FULL_ENTRY_CHUNK_SIZE,
@@ -19,9 +17,9 @@ from export.contracts import RecommendationChunkManifest
 from export.labels import display_label
 from export.manifest import validate_recommendation_manifest
 from fetch.contracts import NamedResource, Taxonomy, TenraiAnimeEntry
+from normalization.ratings import display_rating
 from processing.canonicalize import duration_to_minutes
 from processing.contracts import CanonicalAnime
-from processing.ratings import display_rating
 from storage.json_io import read_json, write_json
 
 
@@ -51,28 +49,6 @@ def write_metadata_chunks(
     )
 
 
-def write_search_metadata_chunks(
-    metadata: Sequence[object], *, output_dir: Path, chunk_size: int = DEFAULT_SEARCH_METADATA_CHUNK_SIZE
-) -> tuple[Path, ...]:
-    """Write search metadata in deterministic ID-range chunks for paginated loading."""
-    if chunk_size < 1:
-        raise ValueError('chunk_size must be positive')
-    _validate_unique_ids((_metadata_id(item) for item in metadata), 'search metadata')
-
-    buckets = _metadata_buckets(metadata, chunk_size)
-
-    def write_single_bucket(bucket_start: int, indexes: Sequence[int]) -> Path:
-        return write_frontend_json(
-            f'anime-metadata-{bucket_start}-{bucket_start + chunk_size - 1}.json',
-            {str(_metadata_id(metadata[index])): metadata[index] for index in indexes},
-            output_dir=output_dir,
-        )
-
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        futures = [executor.submit(write_single_bucket, bucket_start, indexes) for bucket_start, indexes in buckets]
-        return tuple(future.result() for future in futures)
-
-
 def write_filter_index(records: Sequence[CanonicalAnime], *, output_dir: Path) -> Path:
     """Write aligned numeric arrays and categorical ID postings for frontend filters."""
     numeric: dict[str, list[object]] = {field: [] for field in FILTER_NUMERIC_FIELDS}
@@ -92,8 +68,8 @@ def write_filter_index(records: Sequence[CanonicalAnime], *, output_dir: Path) -
         for item in record.themes:
             _add_posting(categorical['theme'], display_label(item.name), record.mal_id)
     for postings in categorical.values():
-        for anime_ids in postings.values():
-            anime_ids.sort()
+        for label, anime_ids in postings.items():
+            postings[label] = sorted(set(anime_ids))
     return write_frontend_json(
         'filter-index.json',
         {'ids': [record.mal_id for record in ordered_records], 'numeric': numeric, 'categorical': categorical},
@@ -138,16 +114,20 @@ def write_full_entries_from_chunks(
     output_dir: Path,
     recommendation_chunks: Path,
     chunk_size: int = DEFAULT_FULL_ENTRY_CHUNK_SIZE,
+    validated_manifest: RecommendationChunkManifest | None = None,
 ) -> tuple[Path, ...]:
     """Write full entries while loading one recommendation checkpoint at a time."""
     _validate_full_entry_chunk_size(chunk_size)
     ordered_entries = sorted(entries, key=_entry_id)
-    manifest = read_json(recommendation_chunks / 'manifest.json', RecommendationChunkManifest)
-    validate_recommendation_manifest(
-        manifest,
-        tuple(entry.mal_id for entry in ordered_entries),
-        recommendation_chunks,
-    )
+    if validated_manifest is not None:
+        manifest = validated_manifest
+    else:
+        manifest = read_json(recommendation_chunks / 'manifest.json', RecommendationChunkManifest)
+        validate_recommendation_manifest(
+            manifest,
+            tuple(entry.mal_id for entry in ordered_entries),
+            recommendation_chunks,
+        )
     entry_to_chunk = {
         anime_id: int(chunk_number) for chunk_number, anime_ids in manifest.chunk_ids.items() for anime_id in anime_ids
     }
@@ -238,10 +218,14 @@ def _full_entry_payload(
         'genres': _taxonomy_payload(entry.genres or ()),
         'themes': _taxonomy_payload(entry.themes or ()),
         'demographics': _taxonomy_payload(entry.demographics or ()),
-        'studios': _taxonomy_payload(entry.studios),
+        'studios': _studio_payload(entry.studios),
         'recommendations': list(dict.fromkeys(recommendations)),
     }
     return payload
+
+
+def _studio_payload(values: Sequence[NamedResource]) -> list[dict[str, object]]:
+    return [{'mal_id': value.mal_id, 'name': value.name, 'type': value.type, 'url': value.url} for value in values]
 
 
 def _taxonomy_payload(values: Sequence[Taxonomy | NamedResource]) -> list[dict[str, object]]:
