@@ -5,7 +5,8 @@ from pipeline.code_identity import IMPLEMENTATION_PACKAGES, derive_implementatio
 
 def test_catalogue_taxonomy_participates_in_implementation_identity() -> None:
     assert 'anime_catalogue' in IMPLEMENTATION_PACKAGES
-    assert 'fetch' in IMPLEMENTATION_PACKAGES
+    assert 'fetch' not in IMPLEMENTATION_PACKAGES
+    assert 'export' not in IMPLEMENTATION_PACKAGES
 
 
 def test_implementation_identity_tracks_sources_and_dependency_lockfile(tmp_path: Path) -> None:
