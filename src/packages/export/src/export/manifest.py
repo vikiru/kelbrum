@@ -39,25 +39,6 @@ def validate_id_projection(path: Path, expected_ids: set[int], mode: str) -> Non
         raise ValueError(f'{path.name} IDs do not match accepted processed IDs')
 
 
-def validate_full_projection(paths: Sequence[Path], expected_ids: set[int]) -> None:
-    """Verify that full-entry chunks contain exactly the accepted IDs."""
-    actual_values: list[int] = []
-    for path in paths:
-        payload = read_json(path, dict[str, object])
-        if not isinstance(payload, dict):
-            raise TypeError(f'{path.name} must contain an object')
-        actual_values.extend(int(anime_id) for anime_id in payload)
-    if len(actual_values) != len(set(actual_values)):
-        raise ValueError('full-entry projections contain duplicate IDs')
-    actual_ids = set(actual_values)
-    if actual_ids != expected_ids:
-        missing_ids = sorted(expected_ids - actual_ids)
-        extra_ids = sorted(actual_ids - expected_ids)
-        raise ValueError(
-            f'full-entry IDs do not match accepted processed IDs; missing={missing_ids[:10]}, extra={extra_ids[:10]}'
-        )
-
-
 def validate_full_entries(entries: Sequence[TenraiAnimeEntry]) -> None:
     """Validate the minimal identity and fields required by full-entry export."""
     for entry in entries:

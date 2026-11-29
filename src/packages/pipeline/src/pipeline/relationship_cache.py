@@ -15,7 +15,6 @@ from graph import (
     GraphRelation,
     IdentityEquivalenceAssertion,
     RelationshipIndex,
-    RelationType,
     build_relationship_index,
     get_manual_relationships,
     get_typed_manual_edge_policies,
@@ -24,20 +23,53 @@ from graph import (
     manual_relationships_to_dict,
     manual_relationships_to_policies,
 )
-from pipeline.relation_evidence import DanglingRelation, RelationEvidenceAudit, normalize_relation_evidence
+from pipeline.relation_evidence import RelationEvidenceAudit, normalize_relation_evidence
 from storage.errors import StorageError
 from storage.hashing import sha256_file
-from storage.json_io import read_json, write_json
+from storage.json_io import read_json
+from storage.msgpack_io import read_msgpack, write_msgpack
 
-RELATIONSHIP_GRAPH_SCHEMA_VERSION = 'relationship-graph-v11'
 RELATIONSHIP_POLICY_DESCRIPTOR = {
-    'recommendation_identity': 'explicit-reviewed-equivalence-only-v1',
-    'story_line': 'directed-continuation-root-entrypoint-v1',
-    'same_story': 'typed-continuation-transitive-pairwise-endpoint-v1',
-    'franchise': 'catalogue-context-connectivity-character-excluded-v3',
-    'manual_relations': 'csv-curated-relations-preserve-source-type-v2',
+    'recommendation_identity': 'explicit-reviewed-equivalence-only',
+    'story_line': 'directed-continuation-root-entrypoint',
+    'same_story': 'typed-continuation-transitive-pairwise-endpoint',
+    'franchise': 'catalogue-context-connectivity-character-excluded',
+    'manual_relations': 'csv-curated-relations-preserve-source-type',
     'max_depth': None,
 }
+
+
+class _ExclusionPathEntry(msgspec.Struct, frozen=True):
+    source_id: int
+    target_id: int
+    edges: tuple[EdgeAssertion, ...]
+
+
+class CachedRelationshipGraph(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Typed MessagePack cache contract for a built relationship graph."""
+
+    anime_ids: tuple[int, ...]
+    source_sha256: str
+    build_identity: str
+    recommendation_entity_by_id: dict[int, int]
+    recommendation_members_by_id: dict[int, frozenset[int]]
+    story_line_entrypoint_by_id: dict[int, int]
+    story_line_members_by_id: dict[int, frozenset[int]]
+    exclusions_by_id: dict[int, frozenset[int]]
+    exclusion_paths_by_pair: tuple[_ExclusionPathEntry, ...]
+    edge_assertions: tuple[EdgeAssertion, ...]
+    identity_assertions: tuple[IdentityEquivalenceAssertion, ...]
+    franchise_by_id: dict[int, frozenset[int]]
+    franchise_id_by_id: dict[int, int]
+    franchise_storylines_by_id: dict[int, tuple[tuple[int, ...], ...]]
+    media_type_by_id: dict[int, str | None]
+    relations_by_id: dict[int, tuple[GraphRelation, ...]]
+    raw_relationship_version: str
+    identity_policy_version: str
+    same_story_policy_version: str
+    franchise_policy_version: str
+    evidence_audit: RelationEvidenceAudit
+
 
 log = bind_logger(package='pipeline', stage='relationship-graph')
 
@@ -75,7 +107,7 @@ def load_or_build_relationship_graph(
                 row_count=len(ordered_ids),
             ),
         )
-        log.info('Building the relationship graph for {} records.', len(ordered_ids))
+        log.info('Building the relationship graph for {:,} records.', len(ordered_ids))
         nodes = tuple(GraphNode(anime_id, anime_types.get(anime_id)) for anime_id in ordered_ids)
         manual_rows = load_manual_relationships()
         manual_policies = manual_relationships_to_policies(manual_rows)
@@ -105,148 +137,52 @@ def load_or_build_relationship_graph(
                 row_count=len(ordered_ids),
             ),
         )
-        log.info('Reusing the cached relationship graph for {} records.', len(ordered_ids))
+        log.info('Reusing the cached relationship graph for {:,} records.', len(ordered_ids))
     return RelationshipGraphArtifacts(graph, evidence_audit)
 
 
 def _load_graph_cache(
     path: Path, anime_ids: Sequence[int], source_path: Path, anime_types: Mapping[int, str | None]
 ) -> tuple[RelationshipIndex, RelationEvidenceAudit] | None:
-    """Load a graph cache only when its source, schema, and catalogue IDs still match."""
+    """Load a typed MessagePack graph cache only when its source, identity, and IDs still match."""
     if not path.is_file():
         return None
     try:
-        payload = read_json(path, dict[str, object])
+        cached = read_msgpack(path, CachedRelationshipGraph)
         source_sha256 = sha256_file(source_path)
-        identity_matches = (
-            payload.get('schema_version') == RELATIONSHIP_GRAPH_SCHEMA_VERSION,
-            payload.get('anime_ids') == list(anime_ids),
-            payload.get('source_sha256') == source_sha256,
-            payload.get('build_identity') == _graph_build_identity(anime_ids, source_sha256, anime_types),
-            payload.get('max_depth') is None,
-        )
-        if not all(identity_matches):
-            return None
-        identities = payload['recommendation_entity_by_id']
-        members = payload['recommendation_members_by_id']
-        exclusions = payload['exclusions_by_id']
-        paths = payload['exclusion_paths_by_pair']
-        franchise = payload['franchise_by_id']
-        media_types = payload['media_type_by_id']
-        assertion_payload = payload['edge_assertions']
-        identity_assertion_payload = payload['identity_assertions']
-        relation_payload = payload.get('relations_by_id', {})
-        story_line_entrypoints = payload.get('story_line_entrypoint_by_id', {})
-        story_line_members = payload.get('story_line_members_by_id', {})
-        if (
-            not isinstance(identities, dict)
-            or not isinstance(members, dict)
-            or not isinstance(exclusions, dict)
-            or not isinstance(paths, list)
-            or not isinstance(franchise, dict)
-            or not isinstance(media_types, dict)
-            or not isinstance(relation_payload, dict)
-            or not isinstance(assertion_payload, list)
-            or not isinstance(identity_assertion_payload, list)
-            or not isinstance(story_line_entrypoints, dict)
-            or not isinstance(story_line_members, dict)
-        ):
-            return None
-        relations_by_id = _decode_relations(relation_payload)
-        graph = RelationshipIndex(
-            recommendation_entity_by_id={int(key): int(value) for key, value in identities.items()},
-            recommendation_members_by_id={
-                int(key): frozenset(int(item) for item in value) for key, value in members.items()
-            },
-            exclusions_by_id={int(key): frozenset(int(item) for item in value) for key, value in exclusions.items()},
-            exclusion_paths_by_pair=_decode_exclusion_paths(paths),
-            story_line_entrypoint_by_id={int(key): int(value) for key, value in story_line_entrypoints.items()},
-            story_line_members_by_id={
-                int(key): frozenset(int(item) for item in value) for key, value in story_line_members.items()
-            },
-            relations_by_id=relations_by_id,
-            edge_assertions=tuple(msgspec.convert(item, type=EdgeAssertion) for item in assertion_payload),
-            identity_assertions=tuple(
-                msgspec.convert(item, type=IdentityEquivalenceAssertion) for item in identity_assertion_payload
-            ),
-            franchise_by_id={int(key): frozenset(int(item) for item in value) for key, value in franchise.items()},
-            media_type_by_id={int(key): value for key, value in media_types.items()},
-            raw_relationship_version=str(payload['raw_relationship_version']),
-            identity_policy_version=str(payload['identity_policy_version']),
-            same_story_policy_version=str(payload['same_story_policy_version']),
-            franchise_policy_version=str(payload['franchise_policy_version']),
-        )
-        return graph, _decode_evidence_audit(payload.get('evidence_audit', {}))
-    except (KeyError, StorageError, TypeError, ValueError):
+        expected_identity = _graph_build_identity(anime_ids, source_sha256, anime_types)
+    except (StorageError, TypeError, ValueError, msgspec.MsgspecError) as error:
+        log.debug('Relationship graph cache at {} could not be loaded ({}); rebuilding.', path, error)
         return None
-
-
-def _decode_exclusion_paths(payload: list[object]) -> dict[tuple[int, int], tuple[EdgeAssertion, ...]]:
-    decoded: dict[tuple[int, int], tuple[EdgeAssertion, ...]] = {}
-    for row in payload:
-        if not isinstance(row, dict):
-            raise TypeError('relationship cache contains an invalid exclusion path')
-        source_id, target_id, edges = row.get('source_id'), row.get('target_id'), row.get('edges')
-        if not isinstance(source_id, int) or not isinstance(target_id, int) or not isinstance(edges, list):
-            raise TypeError('relationship cache contains an invalid exclusion path')
-        decoded[source_id, target_id] = tuple(msgspec.convert(edge, type=EdgeAssertion) for edge in edges)
-    return decoded
-
-
-def _decode_relations(payload: dict[object, object]) -> dict[int, tuple[GraphRelation, ...]]:
-    """Decode persisted relation records into validated graph contracts."""
-    relations_by_id: dict[int, tuple[GraphRelation, ...]] = {}
-    for key, values in payload.items():
-        if not isinstance(key, str) or not isinstance(values, list):
-            raise TypeError('relationship cache contains invalid relation data')
-        decoded: list[GraphRelation] = []
-        for item in values:
-            if not isinstance(item, dict):
-                raise TypeError('relationship cache contains an invalid relation')
-            target_id = item.get('target_id')
-            relation = item.get('relation')
-            if not isinstance(target_id, int) or not isinstance(relation, str):
-                raise TypeError('relationship cache contains an invalid relation')
-            try:
-                relation_type = RelationType(relation)
-            except ValueError as error:
-                raise TypeError('relationship cache contains an unsupported relation') from error
-            decoded.append(GraphRelation(target_id, relation_type))
-        relations_by_id[int(key)] = tuple(decoded)
-    return relations_by_id
-
-
-def _decode_evidence_audit(payload: object) -> RelationEvidenceAudit:
-    """Decode persisted source-evidence diagnostics."""
-    if not isinstance(payload, dict):
-        raise TypeError('relationship cache contains invalid evidence diagnostics')
-    source_count = payload.get('source_count')
-    accepted_edge_count = payload.get('accepted_edge_count')
-    dangling_payload = payload.get('dangling_relations', [])
     if (
-        not isinstance(source_count, int)
-        or not isinstance(accepted_edge_count, int)
-        or not isinstance(dangling_payload, list)
+        cached.anime_ids != tuple(anime_ids)
+        or cached.source_sha256 != source_sha256
+        or cached.build_identity != expected_identity
     ):
-        raise TypeError('relationship cache contains invalid evidence diagnostics')
-    dangling: list[DanglingRelation] = []
-    for item in dangling_payload:
-        if not isinstance(item, dict):
-            raise TypeError('relationship cache contains invalid dangling relation')
-        source_id = item.get('source_id')
-        target_id = item.get('target_id')
-        relation = item.get('relation')
-        target_name = item.get('target_name')
-        if not isinstance(source_id, int) or not isinstance(target_id, int) or not isinstance(relation, str):
-            raise TypeError('relationship cache contains invalid dangling relation')
-        try:
-            relation_type = RelationType(relation)
-        except ValueError as error:
-            raise TypeError('relationship cache contains unsupported dangling relation') from error
-        if target_name is not None and not isinstance(target_name, str):
-            raise TypeError('relationship cache contains invalid dangling relation name')
-        dangling.append(DanglingRelation(source_id, target_id, relation_type, target_name))
-    return RelationEvidenceAudit(source_count, accepted_edge_count, tuple(dangling))
+        log.debug('Relationship graph cache at {} is stale (identity or source changed); rebuilding.', path)
+        return None
+    graph = RelationshipIndex(
+        recommendation_entity_by_id=cached.recommendation_entity_by_id,
+        recommendation_members_by_id=cached.recommendation_members_by_id,
+        exclusions_by_id=cached.exclusions_by_id,
+        exclusion_paths_by_pair={
+            (entry.source_id, entry.target_id): entry.edges for entry in cached.exclusion_paths_by_pair
+        },
+        story_line_entrypoint_by_id=cached.story_line_entrypoint_by_id,
+        story_line_members_by_id=cached.story_line_members_by_id,
+        relations_by_id=cached.relations_by_id,
+        edge_assertions=cached.edge_assertions,
+        identity_assertions=cached.identity_assertions,
+        franchise_by_id=cached.franchise_by_id,
+        franchise_id_by_id=cached.franchise_id_by_id,
+        franchise_storylines_by_id=cached.franchise_storylines_by_id,
+        media_type_by_id=cached.media_type_by_id,
+        raw_relationship_version=cached.raw_relationship_version,
+        identity_policy_version=cached.identity_policy_version,
+        same_story_policy_version=cached.same_story_policy_version,
+        franchise_policy_version=cached.franchise_policy_version,
+    )
+    return graph, cached.evidence_audit
 
 
 def _write_graph_cache(
@@ -257,63 +193,36 @@ def _write_graph_cache(
     anime_types: Mapping[int, str | None],
     evidence_audit: RelationEvidenceAudit,
 ) -> None:
-    """Persist the graph and all identity inputs needed for a future cache hit."""
+    """Persist the typed graph cache as MessagePack."""
     source_sha256 = sha256_file(source_path)
-    write_json(
+    write_msgpack(
         path,
-        {
-            'schema_version': RELATIONSHIP_GRAPH_SCHEMA_VERSION,
-            'anime_ids': list(anime_ids),
-            'source_sha256': source_sha256,
-            'build_identity': _graph_build_identity(anime_ids, source_sha256, anime_types),
-            'max_depth': None,
-            'recommendation_entity_by_id': {
-                str(key): value for key, value in graph.recommendation_entity_by_id.items()
-            },
-            'recommendation_members_by_id': {
-                str(key): sorted(value) for key, value in graph.recommendation_members_by_id.items()
-            },
-            'story_line_entrypoint_by_id': {
-                str(key): value for key, value in graph.story_line_entrypoint_by_id.items()
-            },
-            'story_line_members_by_id': {
-                str(key): sorted(value) for key, value in graph.story_line_members_by_id.items()
-            },
-            'exclusions_by_id': {str(key): sorted(value) for key, value in graph.exclusions_by_id.items()},
-            'exclusion_paths_by_pair': [
-                {
-                    'source_id': source_id,
-                    'target_id': target_id,
-                    'edges': [msgspec.to_builtins(edge) for edge in edges],
-                }
+        CachedRelationshipGraph(
+            anime_ids=tuple(anime_ids),
+            source_sha256=source_sha256,
+            build_identity=_graph_build_identity(anime_ids, source_sha256, anime_types),
+            recommendation_entity_by_id=dict(graph.recommendation_entity_by_id),
+            recommendation_members_by_id=dict(graph.recommendation_members_by_id),
+            story_line_entrypoint_by_id=dict(graph.story_line_entrypoint_by_id),
+            story_line_members_by_id=dict(graph.story_line_members_by_id),
+            exclusions_by_id=dict(graph.exclusions_by_id),
+            exclusion_paths_by_pair=tuple(
+                _ExclusionPathEntry(source_id, target_id, edges)
                 for (source_id, target_id), edges in sorted(graph.exclusion_paths_by_pair.items())
-            ],
-            'edge_assertions': [msgspec.to_builtins(edge) for edge in graph.edge_assertions],
-            'identity_assertions': [msgspec.to_builtins(edge) for edge in graph.identity_assertions],
-            'raw_relationship_version': graph.raw_relationship_version,
-            'identity_policy_version': graph.identity_policy_version,
-            'same_story_policy_version': graph.same_story_policy_version,
-            'franchise_policy_version': graph.franchise_policy_version,
-            'franchise_by_id': {str(key): sorted(value) for key, value in graph.franchise_by_id.items()},
-            'media_type_by_id': {str(key): value for key, value in graph.media_type_by_id.items()},
-            'relations_by_id': {
-                str(key): [{'target_id': item.target_id, 'relation': item.relation.value} for item in values]
-                for key, values in graph.relations_by_id.items()
-            },
-            'evidence_audit': {
-                'source_count': evidence_audit.source_count,
-                'accepted_edge_count': evidence_audit.accepted_edge_count,
-                'dangling_relations': [
-                    {
-                        'source_id': item.source_id,
-                        'target_id': item.target_id,
-                        'relation': item.relation.value,
-                        'target_name': item.target_name,
-                    }
-                    for item in evidence_audit.dangling_relations
-                ],
-            },
-        },
+            ),
+            edge_assertions=graph.edge_assertions,
+            identity_assertions=graph.identity_assertions,
+            franchise_by_id=dict(graph.franchise_by_id),
+            franchise_id_by_id=dict(graph.franchise_id_by_id),
+            franchise_storylines_by_id=dict(graph.franchise_storylines_by_id),
+            media_type_by_id=dict(graph.media_type_by_id),
+            relations_by_id={key: tuple(values) for key, values in graph.relations_by_id.items()},
+            raw_relationship_version=graph.raw_relationship_version,
+            identity_policy_version=graph.identity_policy_version,
+            same_story_policy_version=graph.same_story_policy_version,
+            franchise_policy_version=graph.franchise_policy_version,
+            evidence_audit=evidence_audit,
+        ),
     )
 
 
@@ -321,7 +230,6 @@ def _graph_build_identity(anime_ids: Sequence[int], source_identity: str, anime_
     """Build the deterministic identity for one relationship-graph artifact."""
     return derive_stage_identity(
         'relationship-graph',
-        contract_identity=RELATIONSHIP_GRAPH_SCHEMA_VERSION,
         source_identity=source_identity,
         ordered_ids=tuple(anime_ids),
         configuration_identity=derive_payload_identity(

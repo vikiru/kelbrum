@@ -16,6 +16,7 @@ def load_or_fetch(
     snapshot: Path,
     checkpoint: Path,
     filters: CatalogueFilters,
+    *,
     overwrite: bool,
 ) -> list[TenraiAnimeEntry]:
     """Reuse a compatible snapshot or fetch a resumable catalogue snapshot."""
@@ -33,6 +34,7 @@ def load_or_enrich(
     client: CatalogueClient,
     entries: Sequence[TenraiAnimeEntry],
     full_artifact: Path,
+    *,
     overwrite: bool,
     profile: str,
 ) -> list[TenraiAnimeEntry]:
@@ -52,12 +54,22 @@ def load_or_enrich(
     )
 
 
-def validate_entrypoint_pair(snapshot: Path, enriched: Path) -> None:
+def validate_entrypoint_pair(
+    snapshot: Path,
+    enriched: Path,
+    *,
+    snapshot_entries: Sequence[TenraiAnimeEntry] | None = None,
+    enriched_entries: Sequence[TenraiAnimeEntry] | None = None,
+) -> None:
     """Ensure snapshot and full-entry artifacts describe the same IDs."""
-    snapshot_entries = read_json(snapshot, list[TenraiAnimeEntry])
-    enriched_entries = read_json(enriched, list[TenraiAnimeEntry])
-    snapshot_ids = _unique_ids(snapshot_entries, 'snapshot')
-    enriched_ids = _unique_ids(enriched_entries, 'enriched artifact')
+    resolved_snapshot = (
+        snapshot_entries if snapshot_entries is not None else read_json(snapshot, list[TenraiAnimeEntry])
+    )
+    resolved_enriched = (
+        enriched_entries if enriched_entries is not None else read_json(enriched, list[TenraiAnimeEntry])
+    )
+    snapshot_ids = _unique_ids(resolved_snapshot, 'snapshot')
+    enriched_ids = _unique_ids(resolved_enriched, 'enriched artifact')
     if snapshot_ids != enriched_ids:
         missing = sorted(snapshot_ids - enriched_ids)
         unexpected = sorted(enriched_ids - snapshot_ids)

@@ -35,8 +35,13 @@ def run_catalogue_pipeline(
     execution_id = request.run_id or uuid4().hex
     run_log = bind_logger(package='pipeline', run_id=execution_id)
     run_log.info('Starting pipeline [{}].', request.profile.upper())
-    full_entries = _load_pipeline_entries(request)
-    run, records, graph = _build_pipeline(request, execution_id)
+    snapshot_entries, full_entries = _load_pipeline_entries(request)
+    run, records, graph = _build_pipeline(
+        request,
+        execution_id,
+        snapshot_entries=snapshot_entries,
+        full_entries=full_entries,
+    )
     accepted_ids = {record.mal_id for record in records}
     output_entries = [entry for entry in full_entries if entry.mal_id in accepted_ids]
     processing_audit = read_json(request.output_dir / 'processing-audit.json', dict[str, object])
@@ -54,29 +59,35 @@ def run_catalogue_pipeline(
     return run
 
 
-def _load_pipeline_entries(request: PipelineRunRequest) -> list[TenraiAnimeEntry]:
+def _load_pipeline_entries(
+    request: PipelineRunRequest,
+) -> tuple[list[TenraiAnimeEntry], list[TenraiAnimeEntry]]:
     """Fetch and enrich the entries required by one pipeline run."""
     entries = load_or_fetch(
         request.client,
         request.profile_paths.snapshot,
         request.profile_paths.checkpoint,
         request.profile_paths.filters,
-        request.overwrite_fetch,
+        overwrite=request.overwrite_fetch,
     )
-    return list(
+    full_entries = list(
         load_or_enrich(
             request.client,
             entries,
             request.profile_paths.full_artifact,
-            request.overwrite_fetch,
-            request.profile,
+            overwrite=request.overwrite_fetch,
+            profile=request.profile,
         )
     )
+    return list(entries), full_entries
 
 
 def _build_pipeline(
     request: PipelineRunRequest,
     execution_id: str,
+    *,
+    snapshot_entries: list[TenraiAnimeEntry] | None = None,
+    full_entries: list[TenraiAnimeEntry] | None = None,
 ) -> tuple[PipelineRun, tuple[CanonicalAnime, ...], RelationshipIndex | None]:
     """Build canonical, feature, graph, and recommendation artifacts."""
     return build_from_snapshot(
@@ -88,6 +99,8 @@ def _build_pipeline(
             pipeline_plan=request.pipeline_plan,
             full_artifact=request.profile_paths.full_artifact,
             entrypoint_snapshot=request.profile_paths.snapshot,
+            snapshot_entries=snapshot_entries,
+            full_entries=full_entries,
             embedding_cache=request.embedding_cache,
             embedding_model_path=request.embedding_model_path,
             relationship_graph_path=request.relationship_graph_path,
