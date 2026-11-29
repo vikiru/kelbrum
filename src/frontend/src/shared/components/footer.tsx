@@ -1,5 +1,7 @@
 import { Link } from '@tanstack/react-router';
 
+const CURRENT_YEAR = new Date().getFullYear();
+
 import { Logo } from '@/shared/components/logo';
 import { PageContainer } from '@/shared/components/page-container';
 
@@ -41,7 +43,7 @@ export function Footer() {
       </PageContainer>
       <div className="border-t">
         <PageContainer className="body-sm py-5 text-muted-foreground">
-          © {new Date().getFullYear()} Kelbrum. All images and text belong to their respective owners.
+          © {CURRENT_YEAR} Kelbrum. All images and text belong to their respective owners.
         </PageContainer>
       </div>
     </footer>

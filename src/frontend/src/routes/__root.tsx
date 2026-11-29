@@ -87,7 +87,8 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <script
           dangerouslySetInnerHTML={{
             __html: `(() => {
-              const storedTheme = localStorage.getItem('kelbrum-theme');
+              let storedTheme = null;
+              try { storedTheme = localStorage.getItem('kelbrum-theme'); } catch {}
               const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
               if (storedTheme === 'dark' || (!storedTheme && prefersDark)) {
                 document.documentElement.classList.add('dark');
@@ -104,9 +105,11 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         >
           Skip to main content
         </a>
-        <Navbar />
-        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-        <Footer />
+        <QueryClientProvider client={queryClient}>
+          <Navbar />
+          {children}
+          <Footer />
+        </QueryClientProvider>
         {import.meta.env.DEV && (
           <TanStackDevtools
             config={{

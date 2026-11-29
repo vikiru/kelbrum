@@ -1,5 +1,5 @@
 import { useParams } from '@tanstack/react-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { ANIME_RECOMMENDATION_BATCH_SIZE } from '@/entities/anime/api/anime-queries';
 import { useAnimeDetails } from '@/entities/anime/hooks/use-anime-details';
@@ -61,17 +61,10 @@ export function AnimeDetailsPage() {
     return recommendationsData?.pages.flatMap((page) => page).slice(0, RELOAD_RECOMMENDATION_POOL_LIMIT) ?? [];
   }, [recommendationsData, isLoadingShufflePool]);
 
-  const [recommendations, setRecommendations] = useState(() =>
-    topRecommendations.slice(0, DETAILS_RECOMMENDATION_LIMIT),
-  );
-
-  useEffect(() => {
-    if (isLoadingShufflePool) {
-      setRecommendations([]);
-      return;
-    }
+  const recommendations = useMemo(() => {
+    if (isLoadingShufflePool) return [];
     const candidates = isReloadOfCurrentAnime ? fisherYatesShuffle(topRecommendations) : topRecommendations;
-    setRecommendations(candidates.slice(0, DETAILS_RECOMMENDATION_LIMIT));
+    return candidates.slice(0, DETAILS_RECOMMENDATION_LIMIT);
   }, [topRecommendations, isLoadingShufflePool, isReloadOfCurrentAnime]);
 
   useEffect(() => {

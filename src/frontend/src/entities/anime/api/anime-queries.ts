@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { getAnimeChunkFilename, getAnimeChunkRange } from '@/entities/anime/api/chunk-ranges';
 import {
   AnimeCardItemsSchema,
-  AnimeCardMetadataChunkSchema,
   AnimeEntrySchema,
   type AnimeCardItem,
   type AnimeEntry,
@@ -45,11 +44,9 @@ export function getAnimeMetadataQueryOptions(animeId: number) {
     queryFn: async () => {
       if (!path) return null;
       const chunk = await loadChunk(metadataChunkUrlsByPath, path);
-      if (!chunk) return null;
+      if (!chunk || typeof chunk !== 'object') return null;
 
-      const parsed = AnimeCardMetadataChunkSchema.parse(chunk);
-
-      const rawItem = parsed[String(animeId)];
+      const rawItem: unknown = Reflect.get(chunk, String(animeId));
       return rawItem === undefined ? null : AnimeCardItemsSchema.element.parse(rawItem);
     },
     ...STATIC_QUERY_OPTIONS,
@@ -68,11 +65,9 @@ export function getAnimeDetailsQueryOptions(animeId: number) {
     queryFn: async () => {
       if (!path) return null;
       const chunk = await loadChunk(fullAnimeEntryChunkUrlsByPath, path);
-      if (!chunk) return null;
+      if (!chunk || typeof chunk !== 'object') return null;
 
-      const parsedChunk = z.record(z.string(), AnimeEntrySchema).parse(chunk);
-
-      const rawEntry = parsedChunk[String(animeId)];
+      const rawEntry: unknown = Reflect.get(chunk, String(animeId));
       return rawEntry === undefined ? null : AnimeEntrySchema.parse(rawEntry);
     },
     ...STATIC_QUERY_OPTIONS,

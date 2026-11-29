@@ -10,13 +10,13 @@ export function useRecommendations(animeId: number, entry: AnimeEntry | null | u
   const setLoadMoreElement = useCallback((element: HTMLDivElement | null) => {
     updateLoadMoreElement(element);
   }, []);
-  const hasNextPage = Boolean(recommendationsQuery.hasNextPage);
-  const isFetchingNextPage = Boolean(recommendationsQuery.isFetchingNextPage);
-  const isFetchNextPageError = Boolean(recommendationsQuery.isFetchNextPageError);
+  const hasNextPage = recommendationsQuery.hasNextPage;
+  const isFetchingNextPage = recommendationsQuery.isFetchingNextPage;
+  const isFetchNextPageError = recommendationsQuery.isFetchNextPageError;
   const fetchNextPage = recommendationsQuery.fetchNextPage;
 
   useEffect(() => {
-    if (!loadMoreElement || !hasNextPage || isFetchingNextPage || isFetchNextPageError) return;
+    if (!loadMoreElement || !hasNextPage || isFetchingNextPage || isFetchNextPageError) return undefined;
 
     const observer = new IntersectionObserver(
       ([intersection]) => {
