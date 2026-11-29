@@ -75,3 +75,10 @@ def test_stage_identity_includes_all_cache_reuse_inputs() -> None:
 def test_stage_identity_rejects_an_empty_stage() -> None:
     with pytest.raises(ValueError, match='non-empty'):
         derive_stage_identity('', contract_identity='v1', source_identity='source')
+
+
+def test_payload_identity_distinguishes_container_types_non_finite_floats_and_tuple_keys() -> None:
+    assert derive_payload_identity((1, 2)) != derive_payload_identity([1, 2])
+    assert derive_payload_identity([1, 2]) != derive_payload_identity({1, 2})
+    assert derive_payload_identity(float('nan')) != derive_payload_identity(None)
+    assert derive_payload_identity({(1, 2): 'a'}) == derive_payload_identity({(1, 2): 'a'})
