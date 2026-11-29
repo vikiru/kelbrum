@@ -9,9 +9,9 @@ import msgspec
 
 from fetch.checkpoint import SnapshotManifest, load_manifest, save_manifest
 from fetch.contracts import TenraiAnimeEntry, TenraiListResponse
-from fetch.errors import FetchError
 from fetch.filters import CatalogueFilters
 from fetch.quality import CatalogueAcceptancePolicy, filter_catalogue
+from fetch.transport import FetchError
 from storage.errors import StorageError
 from storage.hashing import sha256_file
 from storage.json_io import read_json, write_json
@@ -132,19 +132,31 @@ def _persist_update_artifacts(
         sorted_full = [full_map[key] for key in sorted(full_map)]
         write_json(full_artifact_path, sorted_full)
         full_manifest_path = full_artifact_path.with_name(f'{full_artifact_path.stem}.manifest.json')
-        if full_manifest_path.is_file():
-            try:
-                full_manifest_data = read_json(full_manifest_path, dict)
-                full_manifest_data['record_count'] = len(sorted_full)
-                full_manifest_data['requested_count'] = len(sorted_full)
-                full_manifest_data['covered_ids'] = sorted(full_map)
-                full_manifest_data['requested_ids'] = sorted(full_map)
-                full_manifest_data['artifact_sha256'] = sha256_file(full_artifact_path)
-                full_manifest_data['generated_at'] = now_iso
-                write_json(full_manifest_path, full_manifest_data)
-            except (OSError, StorageError) as error:
-                if log is not None:
-                    log.warning('Could not update full artifact manifest {}: {}', full_manifest_path, error)
+        try:
+            full_manifest_data: dict[str, object] = (
+                read_json(full_manifest_path, dict)
+                if full_manifest_path.is_file()
+                else {
+                    'schema_version': 'tenrai-full-v3',
+                    'profile': profile_name or '-',
+                    'route': route_name,
+                    'complete': True,
+                    'relations_modeled': True,
+                    'failed_ids': [],
+                }
+            )
+            full_manifest_data['record_count'] = len(sorted_full)
+            full_manifest_data['requested_count'] = len(sorted_full)
+            full_manifest_data['relations_present_count'] = sum(1 for entry in sorted_full if entry.relations)
+            full_manifest_data['complete'] = True
+            full_manifest_data['covered_ids'] = sorted(full_map)
+            full_manifest_data['requested_ids'] = sorted(full_map)
+            full_manifest_data['artifact_sha256'] = sha256_file(full_artifact_path)
+            full_manifest_data['generated_at'] = now_iso
+            write_json(full_manifest_path, full_manifest_data)
+        except (OSError, StorageError) as error:
+            if log is not None:
+                log.warning('Could not update full artifact manifest {}: {}', full_manifest_path, error)
 
     return len(sorted_snapshot)
 
@@ -183,8 +195,10 @@ def update_anime_records(
     snapshot_map = {entry.mal_id: entry for entry in existing_snapshot_entries}
 
     full_map: dict[int, TenraiAnimeEntry] | None = None
-    if full_artifact_path is not None and full_artifact_path.is_file():
-        full_entries = read_json(full_artifact_path, list[TenraiAnimeEntry])
+    if full_artifact_path is not None:
+        full_entries: list[TenraiAnimeEntry] = (
+            read_json(full_artifact_path, list[TenraiAnimeEntry]) if full_artifact_path.is_file() else []
+        )
         full_map = {entry.mal_id: entry for entry in full_entries}
 
     fetched_entries: list[TenraiAnimeEntry] = []
@@ -274,8 +288,10 @@ def update_profile_catalogue(
     snapshot_map = {entry.mal_id: entry for entry in existing_snapshot_entries}
 
     full_map: dict[int, TenraiAnimeEntry] | None = None
-    if full_artifact_path is not None and full_artifact_path.is_file():
-        full_entries = read_json(full_artifact_path, list[TenraiAnimeEntry])
+    if full_artifact_path is not None:
+        full_entries: list[TenraiAnimeEntry] = (
+            read_json(full_artifact_path, list[TenraiAnimeEntry]) if full_artifact_path.is_file() else []
+        )
         full_map = {entry.mal_id: entry for entry in full_entries}
 
     first_page_response = source.catalogue_page(1, filters=filters)
@@ -301,10 +317,11 @@ def update_profile_catalogue(
 
     policy = acceptance_policy or CatalogueAcceptancePolicy()
     accepted_page_entries, _decisions = filter_catalogue(all_page_entries, policy)
+    unique_accepted_by_id = {entry.mal_id: entry for entry in accepted_page_entries}
 
     new_ids: list[int] = []
     updated_count = 0
-    for entry in accepted_page_entries:
+    for entry in unique_accepted_by_id.values():
         existing_full = full_map.get(entry.mal_id) if full_map is not None else None
         if entry.mal_id in existing_snapshot_ids:
             merged_entry = _merge_refreshed_entry(existing_full or snapshot_map.get(entry.mal_id), entry)
@@ -332,9 +349,11 @@ def update_profile_catalogue(
             except (FetchError, OSError, ValueError) as error:
                 if log is not None:
                     log.warning('Enrichment failed for new anime ID {}: {}', new_id, error)
+                snapshot_map.pop(new_id, None)
                 failed_enrichment_ids.append(new_id)
 
     rejected_count = len(all_page_entries) - len(accepted_page_entries)
+    is_scoped_update = (last_page is not None and last_page < total_pages) or filters.has_temporal_scope()
     total_count = _persist_update_artifacts(
         snapshot_path=snapshot_path,
         snapshot_map=snapshot_map,
@@ -343,11 +362,11 @@ def update_profile_catalogue(
         route_name=source.route_name,
         default_source_url=source.catalogue_url,
         default_mode='sfw' if filters.sfw_strict else 'all',
-        filters_signature=filters.signature(),
-        completed_pages=target_last_page,
+        filters_signature=None if is_scoped_update else filters.signature(),
+        completed_pages=None if is_scoped_update else target_last_page,
         profile_name=profile_name,
         rejected_count=rejected_count,
-        accumulate_rejected=False,
+        accumulate_rejected=is_scoped_update,
         log=log,
     )
 
@@ -363,7 +382,7 @@ def update_profile_catalogue(
 
     return UpdateResult(
         requested_count=len(all_page_entries),
-        new_count=len(unique_new_ids),
+        new_count=len(unique_new_ids) - len(failed_enrichment_ids),
         updated_count=updated_count,
         rejected_count=rejected_count,
         total_catalogue_count=total_count,

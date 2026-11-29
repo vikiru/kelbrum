@@ -210,3 +210,110 @@ def test_update_profile_catalogue_preserves_full_fields_and_catches_corrupt_full
     saved_snapshot = read_json(snapshot_path, list[TenraiAnimeEntry])
     assert saved_snapshot[0].relations == relations
     assert saved_snapshot[0].external == external
+
+
+def test_scoped_min_year_update_preserves_existing_catalogue_and_manifest(tmp_path: Path) -> None:
+    snapshot_path = tmp_path / 'catalogue.json'
+    full_path = tmp_path / 'catalogue-full.json'
+    manifest_path = tmp_path / 'catalogue.manifest.json'
+
+    existing_10 = TenraiAnimeEntry(mal_id=10, title='Classic 2010', year=2010, synopsis='Classic synopsis')
+    existing_20 = TenraiAnimeEntry(mal_id=20, title='Classic 2020', year=2020, synopsis='Modern synopsis')
+    write_json(snapshot_path, [existing_10, existing_20])
+    write_json(full_path, [existing_10, existing_20])
+
+    base_filters = CatalogueFilters.r_plus_catalogue()
+    from fetch.checkpoint import SnapshotManifest, save_manifest  # noqa: PLC0415
+
+    save_manifest(
+        manifest_path,
+        SnapshotManifest(
+            source_url='https://api.example/anime',
+            mode='all',
+            filters=base_filters.signature(),
+            completed_pages=120,
+            record_count=2,
+            fetched_date='2026-01-01T00:00:00+00:00',
+            route='tenrai',
+            profile='r-plus',
+            accepted_count=2,
+            rejected_count=0,
+        ),
+    )
+
+    new_2026_summary = TenraiAnimeEntry(mal_id=9001, title='New 2026 Anime', year=2026, synopsis='Summary')
+    new_2026_full = TenraiAnimeEntry(
+        mal_id=9001,
+        title='New 2026 Anime',
+        year=2026,
+        synopsis='Full synopsis',
+        relations=[
+            AnimeRelation(relation='Prequel', entry=[RelationEntry(mal_id=20, type='anime', name='Classic 2020')])
+        ],
+    )
+    source = FakeEntrySource(entries_by_id={9001: new_2026_full}, pages=[[new_2026_summary]])
+
+    scoped_filters = base_filters.with_temporal_scope(min_year=2026)
+    result = update_profile_catalogue(
+        source,
+        snapshot_path=snapshot_path,
+        filters=scoped_filters,
+        full_artifact_path=full_path,
+        acceptance_policy=CatalogueAcceptancePolicy(),
+        profile_name='r-plus',
+    )
+
+    assert result.new_count == 1
+    assert result.updated_count == 0
+    assert result.total_catalogue_count == 3
+
+    saved_snapshot = {entry.mal_id: entry for entry in read_json(snapshot_path, list[TenraiAnimeEntry])}
+    assert saved_snapshot[10] == existing_10
+    assert saved_snapshot[20] == existing_20
+    assert saved_snapshot[9001] == new_2026_full
+
+    saved_full = {entry.mal_id: entry for entry in read_json(full_path, list[TenraiAnimeEntry])}
+    assert saved_full[10] == existing_10
+    assert saved_full[20] == existing_20
+    assert saved_full[9001] == new_2026_full
+
+    from fetch.checkpoint import load_manifest  # noqa: PLC0415
+
+    saved_manifest = load_manifest(manifest_path)
+    assert saved_manifest.completed_pages == 120
+    assert saved_manifest.filters == base_filters.signature()
+    assert saved_manifest.record_count == 3
+
+
+def test_update_ids_preserves_untouched_catalogue_and_creates_missing_full_artifact(tmp_path: Path) -> None:
+    snapshot_path = tmp_path / 'catalogue.json'
+    full_path = tmp_path / 'catalogue-full.json'
+
+    existing_10 = TenraiAnimeEntry(mal_id=10, title='Untouched', year=2015, synopsis='Original')
+    existing_20 = TenraiAnimeEntry(mal_id=20, title='Old 20', year=2020, synopsis='Old')
+    write_json(snapshot_path, [existing_10, existing_20])
+
+    updated_20 = TenraiAnimeEntry(mal_id=20, title='Updated 20', year=2020, synopsis='New')
+    new_30 = TenraiAnimeEntry(mal_id=30, title='Brand New 30', year=2026, synopsis='2026 entry')
+    source = FakeEntrySource(entries_by_id={20: updated_20, 30: new_30})
+
+    result = update_anime_records(
+        source,
+        [20, 30],
+        snapshot_path=snapshot_path,
+        full_artifact_path=full_path,
+        acceptance_policy=CatalogueAcceptancePolicy(),
+    )
+
+    assert result.new_count == 1
+    assert result.updated_count == 1
+    assert result.total_catalogue_count == 3
+
+    saved_snapshot = {entry.mal_id: entry for entry in read_json(snapshot_path, list[TenraiAnimeEntry])}
+    assert saved_snapshot[10] == existing_10
+    assert saved_snapshot[20] == updated_20
+    assert saved_snapshot[30] == new_30
+
+    assert full_path.is_file()
+    saved_full = {entry.mal_id: entry for entry in read_json(full_path, list[TenraiAnimeEntry])}
+    assert saved_full == {20: updated_20, 30: new_30}
