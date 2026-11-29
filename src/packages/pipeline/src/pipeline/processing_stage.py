@@ -13,6 +13,7 @@ from processing.contracts import CanonicalAnime
 from processing.eligibility import EligibilityPolicy
 from processing.persistence import load_canonical_parquet_with_frame
 from processing.workflow import process_snapshot
+from storage.errors import CorruptArtifactError
 
 log = bind_logger(package='pipeline')
 
@@ -49,13 +50,21 @@ def load_or_process_records_with_frame(
 ) -> tuple[tuple[CanonicalAnime, ...], pl.DataFrame]:
     """Reuse aligned processed records and DataFrame in one read, or rebuild from the snapshot."""
     curation = load_curation_snapshot()
-    cache_is_current = (
+    cached_records = None
+    if (
         parquet_path.is_file()
         and audit_path.is_file()
         and _processed_cache_matches(audit_path, snapshot_path, policy, curation)
-    )
-    if cache_is_current:
-        records, frame = load_canonical_parquet_with_frame(parquet_path)
+    ):
+        try:
+            cached_records = load_canonical_parquet_with_frame(parquet_path)
+        except CorruptArtifactError as error:
+            if isinstance(error.__cause__, OSError):
+                raise
+            log.warning('Rebuilding unreadable canonical cache {} ({})', parquet_path, error)
+
+    if cached_records is not None:
+        records, frame = cached_records
     else:
         records = process_snapshot(
             snapshot_path,
@@ -77,11 +86,12 @@ def load_or_process_records_with_frame(
             'Curation references {} catalogue IDs outside the active build.',
             curation_audit.missing_count,
         )
+    cache_reused = cached_records is not None
     _emit_cache_event(
         run_id,
-        'reused' if cache_is_current else 'rebuilt',
-        'identity-and-alignment-match' if cache_is_current else 'missing-or-invalid',
-        len(records) if cache_is_current else None,
+        'reused' if cache_reused else 'rebuilt',
+        'identity-and-alignment-match' if cache_reused else 'missing-or-invalid',
+        len(records) if cache_reused else None,
     )
     return records, frame
 
