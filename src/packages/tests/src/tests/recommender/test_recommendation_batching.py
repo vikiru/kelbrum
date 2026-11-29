@@ -56,28 +56,21 @@ def test_recommend_batch_rejects_non_positive_source_batch_size() -> None:
         recommender.recommend_batch((), limit=10, source_batch_size=0)
 
 
-def test_embedding_hubness_penalty_is_invariant_across_all_synopsis_paths() -> None:
-    anime_ids = (10, 20, 30, 40, 50, 60)
-    embeddings = np.asarray(
-        [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.9, 0.4, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-            [0.6, 0.6, 0.4, 0.4],
-        ],
-        dtype=np.float32,
-    )
+def test_embedding_hubness_penalty_agrees_across_retrieval_modes() -> None:
+    anime_ids = tuple(range(1, 65))
+    # The eight identical hubs exceed the catalogue's 75th-percentile mean cosine.
+    embeddings = np.asarray([[1, 0]] * 8 + [[0, 1]] * 28 + [[0, -1]] * 28, dtype=np.float32)
     index = SynopsisPathIndex(anime_ids, texts=('a',) * len(anime_ids))
     index.fit_embedding_matrix(embeddings)
 
     direct = index.rank(RetrievalPath.EMBEDDING, 0, limit=5)
     batched = index.rank_many(RetrievalPath.EMBEDDING, (0,), limit=5)[0]
-    streaming = index.rank_many_streaming(RetrievalPath.EMBEDDING, (0,), limit=5, candidate_batch_size=2)[0]
+    streaming = index.rank_many_streaming(RetrievalPath.EMBEDDING, (0,), limit=5, candidate_batch_size=9)[0]
     block_scores = index.dense_similarity_block(RetrievalPath.EMBEDDING, (0,))[0]
     pairwise_scores = index.pairwise_dense_similarities(RetrievalPath.EMBEDDING, 0, range(len(anime_ids)))
 
+    assert direct[0][0] == 2
+    assert 0.0 < direct[0][1] < float(embeddings[0] @ embeddings[1])
     assert tuple(anime_id for anime_id, _ in batched) == tuple(anime_id for anime_id, _ in direct)
     assert tuple(score for _, score in batched) == pytest.approx(tuple(score for _, score in direct))
     assert tuple(anime_id for anime_id, _ in streaming) == tuple(anime_id for anime_id, _ in direct)

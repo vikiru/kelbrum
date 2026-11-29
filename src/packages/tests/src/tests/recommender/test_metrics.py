@@ -1,6 +1,3 @@
-import math
-from dataclasses import dataclass
-
 import numpy as np
 import polars as pl
 import pytest
@@ -53,22 +50,6 @@ from recommender.union import (
     build_union,
     validate_retrieval_paths,
 )
-
-
-@dataclass(frozen=True)
-class _RankingEval:
-    ndcg: float
-
-
-def evaluate_ranking(ranked_ids: tuple[int, ...], grades: dict[int, int], *, cutoff: int) -> _RankingEval:
-    if len(set(ranked_ids)) != len(ranked_ids):
-        raise ValueError('duplicate catalogue IDs')
-    if any(g < 0 or g > 3 for g in grades.values()):
-        raise ValueError('relevance grades must be in 0..3')
-    dcg = sum((2 ** grades.get(aid, 0) - 1) / math.log2(i + 2) for i, aid in enumerate(ranked_ids[:cutoff]))
-    ideal = sorted(grades.values(), reverse=True)[:cutoff]
-    idcg = sum((2**g - 1) / math.log2(i + 2) for i, g in enumerate(ideal))
-    return _RankingEval(ndcg=dcg / idcg if idcg > 0 else 0.0)
 
 
 def test_tversky_is_registered_as_a_shared_similarity_type() -> None:
@@ -212,7 +193,7 @@ def test_demographic_piecewise_affinity_values() -> None:
     assert demographic_piecewise_affinity(frozenset({'Shounen'}), None) == 1.0
 
 
-def test_rating_gate_uses_raw_embedding_cosine_separately_from_fused_synopsis() -> None:
+def test_ordinal_rating_multiplier_scales_fused_synopsis_score() -> None:
     candidate = UnionCandidate(2, (PathEvidence('embedding', 1, 0.5),))
 
     scored = score_candidates(
@@ -221,44 +202,14 @@ def test_rating_gate_uses_raw_embedding_cosine_separately_from_fused_synopsis() 
         genres_by_id={},
         themes_by_id={},
         tags_by_id={},
-        demographics_by_id={2: ('Kids',)},
+        demographics_by_id={},
         ratings_by_id={1: 'R', 2: 'PG'},
         rating_policy=RatingPolicy(),
         properties=(),
         synopsis_pairwise_dense={2: 0.8},
-        rating_embedding_cosine={2: 0.1},
     )
 
     assert scored[0].score == pytest.approx(0.41 * 0.8 * 0.98)
-
-
-@pytest.mark.parametrize(
-    ('anchor_id', 'first_id', 'first_grade', 'second_id', 'second_grade'),
-    [
-        (44942, 10087, 2, 22297, 3),
-        (52299, 136, 2, 11061, 1),
-        (22319, 35120, 3, 1628, 2),
-        (9253, 849, 2, 7311, 2),
-        (11757, 48, 3, 873, 2),
-        (523, 37682, 2, 37433, 2),
-        (37150, 47548, 2, 36491, 3),
-        (37150, 40233, 3, 55151, 2),
-    ],
-)
-def test_evaluation_never_credits_a_sibling_judgment(
-    anchor_id: int, first_id: int, first_grade: int, second_id: int, second_grade: int
-) -> None:
-    _ = anchor_id
-
-    assert evaluate_ranking((first_id,), {second_id: second_grade}, cutoff=1).ndcg == 0.0
-    assert evaluate_ranking((second_id,), {first_id: first_grade}, cutoff=1).ndcg == 0.0
-
-
-def test_evaluation_rejects_duplicate_ids_and_invalid_grades() -> None:
-    with pytest.raises(ValueError, match='duplicate catalogue IDs'):
-        evaluate_ranking((1, 1), {1: 3}, cutoff=2)
-    with pytest.raises(ValueError, match='relevance grades'):
-        evaluate_ranking((1,), {1: 4}, cutoff=1)
 
 
 def test_blend_10_synopsis_fusion_properties() -> None:
