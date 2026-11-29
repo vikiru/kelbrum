@@ -1,43 +1,40 @@
 """Availability-aware weighted content similarity for recommender v2."""
 
 from collections.abc import Mapping, Sequence
-from typing import cast
 
 import numpy as np
-from numpy.typing import NDArray
-from scipy.sparse import csr_matrix
 
 from features.blocks import AvailabilityPolicy, FeatureBlock, FeatureBundle
+from recommender._selection import select_top_indices as _select_top_indices
+from recommender._selection import validate_limit as _validate_limit
 from recommender.metrics import (
     Similarity,
     SimilarityName,
-    SimilarityOperands,
     distance_to_similarity,
     similarity_score,
-    vectorized_similarity,
 )
 from recommender.properties import SimilarityProperty, default_similarity_properties
+from recommender.weighted_v2_blocks import _masked_numeric_distance, _PreparedBlock
 
 V2_WEIGHTS: Mapping[str, float] = {
-    'synopsis-semantic': 0.35,
-    'genres': 0.30,
-    'themes': 0.20,
-    'demographics': 0.05,
-    'anime_type': 0.05,
-    'rating': 0.05,
+    'synopsis-semantic': 0.45,
+    'tags': 0.25,
+    'themes': 0.18,
+    'genres': 0.12,
 }
 V2_METRICS: Mapping[str, Similarity] = {
     'synopsis-semantic': Similarity.COSINE,
     'synopsis-embedding': Similarity.COSINE,
+    'tags': Similarity.DICE,
     'genres': Similarity.DICE,
     'themes': Similarity.DICE,
     'demographics': Similarity.DICE,
     'anime_type': Similarity.DICE,
     'rating': Similarity.DICE,
 }
-SEMANTIC_SYNOPSIS_BLOCKS = ('synopsis-bm25', 'synopsis-lsa', 'synopsis-embedding')
+SEMANTIC_SYNOPSIS_BLOCKS = ('synopsis-bm25', 'synopsis-embedding')
 SYNOPSIS_V2_PROPERTY = 'synopsis-semantic'
-CONTENT_BLOCKS = frozenset({SYNOPSIS_V2_PROPERTY, 'genres', 'themes'})
+CONTENT_BLOCKS = frozenset({SYNOPSIS_V2_PROPERTY, 'tags', 'genres', 'themes'})
 MIN_CONTENT_WEIGHT = 0.15
 
 
@@ -88,6 +85,7 @@ class WeightedV2Index:
         weight_totals = np.zeros(self.anime_ids.size, dtype=np.float64)
         content_weights = np.zeros(self.anime_ids.size, dtype=np.float64)
         source_weight_total = sum(property_spec.weight for property_spec in self.properties)
+        cached_semantic_available: np.ndarray | None = None
         for property_spec in self.properties:
             name = property_spec.name
             weight = property_spec.weight
@@ -95,6 +93,7 @@ class WeightedV2Index:
                 continue
             if name == SYNOPSIS_V2_PROPERTY:
                 values, usable = self._semantic_synopsis_similarities(source_index)
+                cached_semantic_available = usable
             else:
                 block = self.blocks.get(name)
                 if block is None or not block.row_available[source_index]:
@@ -110,8 +109,9 @@ class WeightedV2Index:
             weight_totals,
             content_weights,
             candidate_mask,
-            require_content,
-            require_semantic,
+            require_content=require_content,
+            require_semantic=require_semantic,
+            semantic_available=cached_semantic_available,
         )
         if valid is None:
             return ()
@@ -131,18 +131,24 @@ class WeightedV2Index:
         weight_totals: np.ndarray,
         content_weights: np.ndarray,
         candidate_mask: np.ndarray | None,
+        *,
         require_content: bool,
         require_semantic: bool,
+        semantic_available: np.ndarray | None = None,
     ) -> np.ndarray | None:
         """Build the candidate mask shared by rank's eligibility rules."""
         valid = weight_totals > 0.0
         if require_content:
             valid &= content_weights >= MIN_CONTENT_WEIGHT
         if require_semantic:
-            _, semantic_available = self._semantic_synopsis_similarities(source_index)
-            if not np.any(semantic_available):
+            resolved_semantic = (
+                semantic_available
+                if semantic_available is not None
+                else self._semantic_synopsis_similarities(source_index)[1]
+            )
+            if not np.any(resolved_semantic):
                 return None
-            valid &= semantic_available
+            valid &= resolved_semantic
         if candidate_mask is not None:
             valid &= candidate_mask
         valid[source_index] = False
@@ -167,7 +173,11 @@ class WeightedV2Index:
         return np.vstack(path_scores).sum(axis=0) / usable_count, available
 
     def _semantic_synopsis_similarities_many(
-        self, source_indices: Sequence[int], start: int, stop: int
+        self,
+        source_indices: Sequence[int],
+        start: int,
+        stop: int,
+        precomputed_embedding_scores: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         candidate_count = stop - start
         path_scores: list[np.ndarray] = []
@@ -179,7 +189,13 @@ class WeightedV2Index:
                 continue
             available = block.pair_available_many(source_indices, start, stop).copy()
             available &= block.row_available[list(source_indices), None]
-            scores = np.maximum(block.similarities_many(source_indices, Similarity.COSINE, start, stop), 0.0)
+            if precomputed_embedding_scores is not None and name == 'synopsis-embedding':
+                if precomputed_embedding_scores.shape != (len(source_indices), self.anime_ids.size):
+                    raise ValueError('precomputed_embedding_scores shape must match (len(source_indices), N)')
+                raw_scores = np.nan_to_num(precomputed_embedding_scores[:, start:stop], nan=0.0, posinf=0.0, neginf=0.0)
+                scores = np.maximum(raw_scores, 0.0)
+            else:
+                scores = np.maximum(block.similarities_many(source_indices, Similarity.COSINE, start, stop), 0.0)
             path_scores.append(np.where(available, scores, 0.0))
             path_available.append(available)
         available = (
@@ -198,6 +214,8 @@ class WeightedV2Index:
         candidate_batch_size: int = 512,
         candidate_mask: np.ndarray | None = None,
         excluded_ids_by_source: Sequence[frozenset[int]] | None = None,
+        excluded_row_masks_by_source: Sequence[np.ndarray | None] | None = None,
+        precomputed_embedding_scores: np.ndarray | None = None,
         require_semantic: bool = False,
         require_content: bool = True,
         renormalize_available: bool = False,
@@ -211,8 +229,10 @@ class WeightedV2Index:
         _validate_candidate_mask(candidate_mask, self.anime_ids.shape)
         if excluded_ids_by_source is not None and len(excluded_ids_by_source) != len(sources):
             raise ValueError('exclusion sets must align with source rows')
+        if not sources:
+            return ()
         source_weights = self._source_weight_totals(sources)
-        semantic_candidates = self._semantic_candidates(sources, require_semantic)
+        semantic_candidates = self._semantic_candidates(sources, required=require_semantic)
         source_available_by_block = {name: block.row_available[list(sources)] for name, block in self.blocks.items()}
         top_scores = np.full((len(sources), limit), -np.inf, dtype=np.float32)
         top_indices = np.full((len(sources), limit), -1, dtype=np.int32)
@@ -224,17 +244,23 @@ class WeightedV2Index:
                 stop,
                 candidate_mask,
                 semantic_candidates,
-                require_content,
-                renormalize_available,
                 source_weights,
                 source_available_by_block,
+                require_content=require_content,
+                renormalize_available=renormalize_available,
+                precomputed_embedding_scores=precomputed_embedding_scores,
             )
             block_indices = np.arange(start, stop, dtype=np.int32)
             for row_number, source_index in enumerate(sources):
                 source_offset = source_index - start
                 if 0 <= source_offset < block_scores.shape[1]:
                     block_scores[row_number, source_offset] = -np.inf
-                if excluded_ids_by_source is not None and excluded_ids_by_source[row_number]:
+                if (
+                    excluded_row_masks_by_source is not None
+                    and (row_mask := excluded_row_masks_by_source[row_number]) is not None
+                ):
+                    block_scores[row_number, row_mask[start:stop]] = -np.inf
+                elif excluded_ids_by_source is not None and excluded_ids_by_source[row_number]:
                     excluded_mask = np.isin(self.anime_ids[start:stop], tuple(excluded_ids_by_source[row_number]))
                     block_scores[row_number, excluded_mask] = -np.inf
             for row_number in range(len(sources)):
@@ -244,6 +270,8 @@ class WeightedV2Index:
                     limit,
                     self.anime_ids,
                 )
+                if block_selection.size == 0:
+                    continue
                 combined_scores = np.concatenate((top_scores[row_number], block_scores[row_number, block_selection]))
                 combined_indices = np.concatenate((top_indices[row_number], block_indices[block_selection]))
                 selection = _select_top_indices(combined_indices, combined_scores, limit, self.anime_ids)
@@ -273,7 +301,7 @@ class WeightedV2Index:
             dtype=np.float64,
         )
 
-    def _semantic_candidates(self, source_indices: Sequence[int], required: bool) -> np.ndarray | None:
+    def _semantic_candidates(self, source_indices: Sequence[int], *, required: bool) -> np.ndarray | None:
         if not required:
             return None
         semantic_blocks = [self.blocks[name].row_available for name in SEMANTIC_SYNOPSIS_BLOCKS if name in self.blocks]
@@ -289,10 +317,12 @@ class WeightedV2Index:
         stop: int,
         candidate_mask: np.ndarray | None,
         semantic_candidates: np.ndarray | None,
-        require_content: bool,
-        renormalize_available: bool,
         source_weights: np.ndarray,
         source_available_by_block: dict[str, np.ndarray] | None = None,
+        *,
+        require_content: bool,
+        renormalize_available: bool,
+        precomputed_embedding_scores: np.ndarray | None = None,
     ) -> np.ndarray:
         scores = np.zeros((len(source_indices), stop - start), dtype=np.float64)
         totals = np.zeros_like(scores)
@@ -304,7 +334,12 @@ class WeightedV2Index:
             if weight <= 0.0:
                 continue
             if name == SYNOPSIS_V2_PROPERTY:
-                values, usable_values = self._semantic_synopsis_similarities_many(source_indices, start, stop)
+                values, usable_values = self._semantic_synopsis_similarities_many(
+                    source_indices,
+                    start,
+                    stop,
+                    precomputed_embedding_scores=precomputed_embedding_scores,
+                )
                 semantic_pair_available = usable_values
                 scores[usable_values] += weight * values[usable_values]
                 totals[usable_values] += weight
@@ -343,11 +378,6 @@ class WeightedV2Index:
         return np.divide(scores, denominators, out=np.full_like(scores, -np.inf), where=valid).astype(np.float32)
 
 
-def _validate_limit(limit: int) -> None:
-    if limit < 1:
-        raise ValueError('limit must be positive')
-
-
 def _validate_source_indices(source_indices: Sequence[int], catalogue_size: int) -> None:
     if any(index < 0 or index >= catalogue_size for index in source_indices):
         raise IndexError('source row is outside the index')
@@ -356,210 +386,6 @@ def _validate_source_indices(source_indices: Sequence[int], catalogue_size: int)
 def _validate_candidate_mask(candidate_mask: np.ndarray | None, expected_shape: tuple[int, ...]) -> None:
     if candidate_mask is not None and candidate_mask.shape != expected_shape:
         raise ValueError('candidate mask must align with the weighted index')
-
-
-def _select_top_indices(
-    candidate_indices: NDArray[np.integer],
-    scores: NDArray[np.floating],
-    limit: int,
-    anime_ids: NDArray[np.integer],
-) -> NDArray[np.integer]:
-    """Select top scores using anime ID as the deterministic tie-breaker."""
-    valid = np.isfinite(scores) & (scores > 0.0) & (candidate_indices >= 0)
-    positions = np.flatnonzero(valid)
-    candidates = candidate_indices[valid]
-    candidate_scores = scores[valid]
-    if candidates.size <= limit:
-        return positions[np.lexsort((anime_ids[candidates], -candidate_scores))]
-
-    threshold = np.partition(candidate_scores, -limit)[-limit]
-    above = positions[candidate_scores > threshold]
-    tied = positions[candidate_scores == threshold]
-    remaining = limit - above.size
-    tied = tied[np.argsort(anime_ids[candidate_indices[tied]], kind='stable')[:remaining]]
-    selected = np.concatenate((above, tied))
-    selected_scores = scores[selected]
-    return selected[np.lexsort((anime_ids[candidate_indices[selected]], -selected_scores))]
-
-
-class _PreparedBlock:
-    def __init__(self, block: FeatureBlock, availability_policy: AvailabilityPolicy | None = None) -> None:
-        self.values: csr_matrix | np.ndarray = (
-            block.values if isinstance(block.values, csr_matrix) else np.asarray(block.values, dtype=np.float32)
-        )
-        stored_values = self.values.data if isinstance(self.values, csr_matrix) else self.values
-        self._is_binary = bool(np.isfinite(stored_values).all() and np.isin(stored_values, (0.0, 1.0)).all())
-        self.row_available = np.asarray(block.availability(availability_policy), dtype=bool).ravel()
-        self.dimension_available = (
-            np.asarray(block.dimension_available, dtype=bool) if block.dimension_available is not None else None
-        )
-        self.row_sizes = np.asarray(
-            self.values.getnnz(axis=1)
-            if isinstance(self.values, csr_matrix)
-            else np.count_nonzero(self.values, axis=1),
-            dtype=np.float64,
-        ).ravel()
-        self.row_norms = (
-            np.asarray(np.sqrt(self.values.multiply(self.values).sum(axis=1))).ravel()
-            if isinstance(self.values, csr_matrix)
-            else np.linalg.norm(self.values, axis=1)
-        )
-
-    def pair_available(self, source_index: int, start: int = 0, stop: int | None = None) -> np.ndarray:
-        stop = self.values.shape[0] if stop is None else stop
-        if self.dimension_available is None:
-            return self.row_available[start:stop]
-        shared = self.dimension_available[start:stop] & self.dimension_available[source_index]
-        return shared.any(axis=1)
-
-    def pair_available_many(self, source_indices: Sequence[int], start: int, stop: int) -> np.ndarray:
-        if self.dimension_available is None:
-            return np.broadcast_to(self.row_available[start:stop], (len(source_indices), stop - start))
-        shared = self.dimension_available[list(source_indices), None, :] & self.dimension_available[None, start:stop, :]
-        return shared.any(axis=2)
-
-    def similarities(
-        self, source_index: int, metric: SimilarityName, start: int = 0, stop: int | None = None
-    ) -> np.ndarray:
-        metric = _coerce_similarity(metric)
-        if metric in {Similarity.JACCARD, Similarity.DICE, Similarity.TVERSKY} and not self._is_binary:
-            raise ValueError(f'{metric.value} requires finite binary feature values')
-        stop = self.values.shape[0] if stop is None else stop
-        candidate_values = self.values[start:stop]
-        candidate_sizes = self.row_sizes[start:stop]
-        source = self.values.getrow(source_index) if isinstance(self.values, csr_matrix) else self.values[source_index]
-        if metric is Similarity.MANHATTAN:
-            differences = np.abs(candidate_values - source)
-            if self.dimension_available is not None:
-                shared = self.dimension_available[start:stop] & self.dimension_available[source_index]
-                return vectorized_similarity(metric, SimilarityOperands(differences=differences, shared=shared))
-            return vectorized_similarity(metric, SimilarityOperands(differences=differences))
-        if isinstance(self.values, csr_matrix):
-            candidate_matrix = cast('csr_matrix', candidate_values)
-            source_matrix = cast('csr_matrix', source)
-            intersections = np.asarray((candidate_matrix @ source_matrix.T).toarray()).ravel()
-        else:
-            intersections = candidate_values @ source
-        if metric in {Similarity.JACCARD, Similarity.DICE, Similarity.TVERSKY}:
-            return vectorized_similarity(
-                metric,
-                SimilarityOperands(
-                    intersections=intersections,
-                    left_sizes=candidate_sizes,
-                    right_sizes=self.row_sizes[source_index],
-                ),
-            )
-        if metric is Similarity.COSINE:
-            source_vector_norm = self.row_norms[source_index]
-            values = (
-                np.asarray((cast('csr_matrix', candidate_values) @ cast('csr_matrix', source).T).toarray()).ravel()
-                if isinstance(self.values, csr_matrix)
-                else candidate_values @ source
-            )
-            return vectorized_similarity(
-                metric,
-                SimilarityOperands(
-                    intersections=values,
-                    left_norms=self.row_norms[start:stop],
-                    right_norms=source_vector_norm,
-                ),
-            ).ravel()
-        raise ValueError(f'unsupported v2 similarity metric: {metric}')
-
-    def similarities_many(
-        self, source_indices: Sequence[int], metric: SimilarityName, start: int = 0, stop: int | None = None
-    ) -> np.ndarray:
-        metric = _coerce_similarity(metric)
-        stop = self.values.shape[0] if stop is None else stop
-        sources = self.values[list(source_indices)]
-        candidates = self.values[start:stop]
-        if metric is Similarity.MANHATTAN:
-            if isinstance(self.values, csr_matrix):
-                dense_sources = cast('csr_matrix', sources).toarray()
-                dense_candidates = cast('csr_matrix', candidates).toarray()
-            else:
-                dense_sources = np.asarray(sources)
-                dense_candidates = np.asarray(candidates)
-            num_sources = dense_sources.shape[0]
-            num_candidates = dense_candidates.shape[0]
-            similarity_scores = np.zeros((num_sources, num_candidates), dtype=np.float32)
-            if self.dimension_available is not None:
-                source_availability = self.dimension_available[list(source_indices)]
-                candidate_availability = self.dimension_available[start:stop]
-                for source_row_index in range(num_sources):
-                    differences = np.abs(dense_candidates - dense_sources[source_row_index])
-                    shared_dimensions = candidate_availability & source_availability[source_row_index]
-                    similarity_scores[source_row_index] = vectorized_similarity(
-                        metric, SimilarityOperands(differences=differences, shared=shared_dimensions)
-                    )
-            else:
-                for source_row_index in range(num_sources):
-                    differences = np.abs(dense_candidates - dense_sources[source_row_index])
-                    similarity_scores[source_row_index] = vectorized_similarity(
-                        metric, SimilarityOperands(differences=differences)
-                    )
-            return similarity_scores
-        if isinstance(self.values, csr_matrix):
-            candidate_matrix = cast('csr_matrix', candidates)
-            source_matrix = cast('csr_matrix', sources)
-            intersections = np.asarray((source_matrix @ candidate_matrix.T).toarray())
-        else:
-            dense_source_matrix = cast('np.ndarray', sources)
-            dense_candidate_matrix = cast('np.ndarray', candidates)
-            intersections = np.asarray(dense_source_matrix @ dense_candidate_matrix.T)
-        candidate_sizes = self.row_sizes[start:stop]
-        source_sizes = self.row_sizes[list(source_indices)]
-        if metric is Similarity.JACCARD:
-            return vectorized_similarity(
-                metric,
-                SimilarityOperands(
-                    intersections=intersections,
-                    left_sizes=source_sizes[:, None],
-                    right_sizes=candidate_sizes[None, :],
-                ),
-            )
-        if metric is Similarity.DICE:
-            return vectorized_similarity(
-                metric,
-                SimilarityOperands(
-                    intersections=intersections,
-                    left_sizes=source_sizes[:, None],
-                    right_sizes=candidate_sizes[None, :],
-                ),
-            )
-        if metric is Similarity.COSINE:
-            source_norms = self.row_norms[list(source_indices)]
-            candidate_norms = self.row_norms[start:stop]
-            return vectorized_similarity(
-                metric,
-                SimilarityOperands(
-                    intersections=intersections,
-                    left_norms=source_norms[:, None],
-                    right_norms=candidate_norms[None, :],
-                ),
-            )
-        raise ValueError(f'unsupported v2 similarity metric: {metric}')
-
-    def similarity(self, left_index: int, right_index: int, metric: SimilarityName) -> float:
-        """Calculate one pair score without materializing catalogue-wide scores."""
-        metric = _coerce_similarity(metric)
-        left = self.values.getrow(left_index) if isinstance(self.values, csr_matrix) else self.values[left_index]
-        right = self.values.getrow(right_index) if isinstance(self.values, csr_matrix) else self.values[right_index]
-        left_values = left.toarray().ravel() if isinstance(left, csr_matrix) else left
-        right_values = right.toarray().ravel() if isinstance(right, csr_matrix) else right
-        if metric is Similarity.COSINE:
-            denominator = self.row_norms[left_index] * self.row_norms[right_index]
-            return float(np.dot(left_values, right_values) / denominator) if denominator else 0.0
-        if metric in (Similarity.JACCARD, Similarity.DICE):
-            return similarity_score(left_values, right_values, metric)
-        if metric is Similarity.MANHATTAN:
-            differences = np.abs(left_values - right_values)
-            if self.dimension_available is not None:
-                shared = self.dimension_available[left_index] & self.dimension_available[right_index]
-                distance = _masked_numeric_distance(left_values, right_values, shared)
-                return 1.0 / (1.0 + distance) if distance is not None else 0.0
-            return float(1.0 / (1.0 + differences.mean()))
-        raise ValueError(f'unsupported v2 similarity metric: {metric}')
 
 
 def weighted_similarity(
@@ -667,18 +493,3 @@ def _validate_similarity_properties(properties: Sequence[SimilarityProperty]) ->
 
 def _is_unavailable(value: np.ndarray) -> bool:
     return value.size == 0 or not np.any(value)
-
-
-def _coerce_similarity(metric: SimilarityName) -> Similarity:
-    """Normalize public string configuration to the typed similarity enum."""
-    try:
-        return Similarity(metric)
-    except ValueError as error:
-        raise ValueError(f'unsupported v2 similarity metric: {metric}') from error
-
-
-def _masked_numeric_distance(left: np.ndarray, right: np.ndarray, shared_dimensions: NDArray[np.bool_]) -> float | None:
-    """Return numeric Manhattan distance over jointly observed dimensions."""
-    if not shared_dimensions.any():
-        return None
-    return float(np.abs(left[shared_dimensions] - right[shared_dimensions]).mean())
