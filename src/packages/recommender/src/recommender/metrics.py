@@ -2,6 +2,8 @@
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from enum import StrEnum
+from math import sqrt
+from typing import NamedTuple
 
 import msgspec
 import numpy as np
@@ -17,6 +19,11 @@ class Similarity(StrEnum):
     DICE = 'dice'
     TVERSKY = 'tversky'
     MANHATTAN = 'manhattan'
+
+    @property
+    def is_binary_set(self) -> bool:
+        """Return whether this metric operates on binary set-overlap counts."""
+        return self in (Similarity.JACCARD, Similarity.DICE, Similarity.TVERSKY)
 
 
 class Distance(StrEnum):
@@ -116,28 +123,15 @@ def _tversky_score(left: NDArray[np.floating], right: NDArray[np.floating]) -> f
     return intersection / denominator if denominator else 0.0
 
 
-def tversky(
-    source: frozenset[str] | set[str],
-    candidate: frozenset[str] | set[str],
-    *,
-    alpha: float = TVERSKY_ALPHA,
-    beta: float = TVERSKY_BETA,
-) -> float:
-    """Return asymmetric Tversky similarity for two categorical sets."""
-    intersection = len(source & candidate)
-    denominator = intersection + alpha * len(source - candidate) + beta * len(candidate - source)
-    return intersection / denominator if denominator else 0.0
-
-
-def idf_tversky(
+def weighted_tversky(
     source: frozenset[str] | set[str],
     candidate: Sequence[str] | frozenset[str] | set[str] | None,
     *,
     alpha: float = 0.8,
     beta: float = 0.2,
-    idf_map: Mapping[str, float] | None = None,
+    weight_map: Mapping[str, float] | None = None,
 ) -> float:
-    """Return IDF-weighted asymmetric Tversky similarity for categorical labels."""
+    """Return salience-weighted asymmetric Tversky similarity for categorical labels."""
     if not source or not candidate:
         return 0.0
     candidate_set = candidate if isinstance(candidate, (frozenset, set)) else frozenset(candidate)
@@ -146,12 +140,12 @@ def idf_tversky(
     intersection = source_set & candidate_set
     if not intersection:
         return 0.0
-    if idf_map is None:
+    if weight_map is None:
         intersection_weight = float(len(intersection))
         source_only_weight = float(len(source_set) - len(intersection))
         candidate_only_weight = float(len(candidate_set) - len(intersection))
     else:
-        get_weight = idf_map.get
+        get_weight = weight_map.get
         intersection_weight = sum(get_weight(term, 1.0) for term in intersection)
         source_only_weight = sum(get_weight(term, 1.0) for term in (source_set - intersection))
         candidate_only_weight = sum(get_weight(term, 1.0) for term in (candidate_set - intersection))
@@ -159,30 +153,41 @@ def idf_tversky(
     return intersection_weight / denominator if denominator else 0.0
 
 
-def build_idf_csr(
+class WeightedCsrIndex(NamedTuple):
+    """Row-aligned CSR matrix of sqrt(weight) label entries, vocabulary, and per-row weight totals."""
+
+    matrix: csr_matrix
+    vocab: dict[str, int]
+    row_totals: NDArray[np.float64]
+
+
+def build_weighted_csr(
     label_lists: Sequence[Iterable[str]],
-    idf_map: Mapping[str, float] | None = None,
-) -> tuple['csr_matrix', dict[str, int], NDArray[np.float64]]:
-    """Build a row-aligned CSR matrix of IDF weights and per-row total weights."""
+    weight_map: Mapping[str, float] | None = None,
+) -> WeightedCsrIndex:
+    """Build a row-aligned CSR matrix of curated label weights and per-row totals."""
     vocab: dict[str, int] = {}
     indptr = [0]
     indices: list[int] = []
     data: list[float] = []
     row_totals = np.zeros(len(label_lists), dtype=np.float64)
-    get_weight = idf_map.get if idf_map is not None else None
+    get_weight = weight_map.get if weight_map is not None else None
     for row_index, labels in enumerate(label_lists):
         seen: set[int] = set()
         total = 0.0
         for label in labels:
+            label_weight = float(get_weight(label, 1.0)) if get_weight is not None else 1.0
+            if label_weight <= 0.0:
+                continue
             col = vocab.get(label)
             if col is None:
                 col = len(vocab)
                 vocab[label] = col
             if col not in seen:
                 seen.add(col)
-                label_weight = float(get_weight(label, 1.0)) if get_weight is not None else 1.0
                 indices.append(col)
-                data.append(label_weight)
+                # Store sqrt(w) so W @ W.T yields sum(w) rather than sum(w^2).
+                data.append(sqrt(label_weight))
                 total += label_weight
         row_totals[row_index] = total
         indptr.append(len(indices))
@@ -190,14 +195,15 @@ def build_idf_csr(
         (np.array(data, dtype=np.float64), np.array(indices, dtype=np.int32), np.array(indptr, dtype=np.int32)),
         shape=(len(label_lists), len(vocab)),
     )
-    return weighted_matrix, vocab, row_totals
+    return WeightedCsrIndex(weighted_matrix, vocab, row_totals)
 
 
 def _manhattan_score(left: NDArray[np.floating], right: NDArray[np.floating]) -> float:
     """Return Manhattan distance converted to a higher-is-better score."""
     diffs = np.abs(left - right)
-    distance = float(diffs.mean()) if diffs.size else 0.0
-    return distance_to_similarity(distance, Similarity.MANHATTAN)
+    if diffs.size == 0:
+        return 0.0
+    return distance_to_similarity(float(diffs.mean()), Similarity.MANHATTAN)
 
 
 def _vectorized_set_similarity(operands: SimilarityOperands, metric: Similarity) -> np.ndarray:

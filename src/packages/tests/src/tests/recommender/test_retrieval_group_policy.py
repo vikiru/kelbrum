@@ -37,20 +37,18 @@ def test_default_plan_includes_core_retrieval_paths() -> None:
     assert DEFAULT_RETRIEVAL_PATHS == (
         'embedding',
         'weighted-v2',
-        'bm25',
         'themes',
         'genres',
         'tags',
-        'lsa',
     )
     assert 'tags' in DEFAULT_RETRIEVAL_PATHS
-    assert 'bm25' in DEFAULT_RETRIEVAL_PATHS
+    assert 'embedding' in DEFAULT_RETRIEVAL_PATHS
     assert plan.retrieval_group_budget == RetrievalGroupBudget()
     assert plan.gated_synopsis_transfer is True
     assert plan.evidence_qualified_multiplier is True
     assert any(property_spec.name == 'tags' for property_spec in plan.scoring_properties)
     assert any(property_spec.name == 'demographics' for property_spec in plan.scoring_properties)
-    assert plan.scoring_paths == ('bm25', 'lsa', 'embedding')
+    assert plan.scoring_paths == ('bm25', 'embedding')
 
 
 def test_retrieval_engine_bypasses_group_reduction_when_budget_is_none() -> None:

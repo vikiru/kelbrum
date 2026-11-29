@@ -3,11 +3,20 @@
 import ast
 import inspect
 
+import pytest
+
 import recommender.conflicts as conflicts
 import recommender.guards as guards
 import recommender.pipeline as pipeline
 import recommender.post_ranking as post_ranking
 import recommender.structure_policy as structure_policy
+from anime_catalogue.subsumption import (
+    _build_ancestors_by_key,
+    _token_key,
+    filter_thematic_leaf_tokens,
+    get_sibling_transfer,
+    prune_ancestor_tokens,
+)
 from anime_catalogue.taxonomy import Genre, Theme
 from features.tags import Tag
 
@@ -67,3 +76,27 @@ def test_policy_predicates_cannot_reintroduce_raw_taxonomy_strings() -> None:
                 and _taxonomy_expression(node.func.value)
             ):
                 assert not any(_has_string_labels(x) for x in node.args), node.lineno
+
+
+def test_subsumption_dag_rejects_cycles() -> None:
+    cycle = {
+        _token_key(Tag.DUNGEON): {_token_key(Tag.SYSTEM)},
+        _token_key(Tag.SYSTEM): {_token_key(Tag.DUNGEON)},
+    }
+    with pytest.raises(ValueError, match='Cycle detected'):
+        _build_ancestors_by_key(cycle)
+
+
+def test_sibling_edges_provide_transfer_without_pruning_parents() -> None:
+    assert get_sibling_transfer(Tag.TRANSPORTED_INTO_FICTION, Theme.VILLAINESS) == pytest.approx(0.60)
+    assert get_sibling_transfer(Tag.CYBERPUNK, Tag.DYSTOPIAN) == pytest.approx(0.50)
+    assert prune_ancestor_tokens((Tag.TRANSFORMATION, Theme.MAHOU_SHOUJO)) == frozenset(
+        {Tag.TRANSFORMATION, Theme.MAHOU_SHOUJO}
+    )
+
+
+def test_promoted_premise_tags_remain_thematic_leaves() -> None:
+    leaves = filter_thematic_leaf_tokens((Genre.SCI_FI, Tag.CYBERPUNK, Tag.MEDIEVAL, Tag.MALE_PROTAGONIST))
+    assert Tag.CYBERPUNK in leaves
+    assert Tag.MEDIEVAL not in leaves
+    assert Tag.MALE_PROTAGONIST not in leaves

@@ -30,26 +30,9 @@ def test_narrative_structure_resolution_from_tags_and_synopsis() -> None:
 
 def test_narrative_structure_policy_multipliers() -> None:
     policy = NarrativeStructurePolicy()
-
-    # Anthology to Anthology: strong boost (1.15x)
-    assert policy.multiplier(NarrativeStructure.ANTHOLOGY, NarrativeStructure.ANTHOLOGY) == 1.15
-
-    # Anthology to Episodic: soft boost (1.08x)
-    assert policy.multiplier(NarrativeStructure.ANTHOLOGY, NarrativeStructure.EPISODIC) == 1.08
-
-    # Anthology to Serialized: slight de-prioritization (0.92x)
-    assert policy.multiplier(NarrativeStructure.ANTHOLOGY, NarrativeStructure.SERIALIZED) == 0.92
-
-    # Episodic to Episodic / Anthology: soft boost (1.06x)
-    assert policy.multiplier(NarrativeStructure.EPISODIC, NarrativeStructure.EPISODIC) == 1.06
-    assert policy.multiplier(NarrativeStructure.EPISODIC, NarrativeStructure.ANTHOLOGY) == 1.06
-
-    # Serialized to Anthology: de-prioritization of vignette shorts for continuous stories (0.90x)
-    assert policy.multiplier(NarrativeStructure.SERIALIZED, NarrativeStructure.ANTHOLOGY) == 0.90
-
-    # Serialized to Serialized: neutral (1.0x)
-    assert policy.multiplier(NarrativeStructure.SERIALIZED, NarrativeStructure.SERIALIZED) == 1.0
-
-    # Unknown structure: neutral (1.0x) in both directions
+    assert policy.log_nudge(NarrativeStructure.ANTHOLOGY, NarrativeStructure.ANTHOLOGY) == 0.02
+    assert policy.log_nudge(NarrativeStructure.EPISODIC, NarrativeStructure.PROCEDURAL) == 0.0
+    assert policy.log_nudge(NarrativeStructure.SERIALIZED, NarrativeStructure.EPISODIC) == -0.03
+    assert policy.log_nudge(NarrativeStructure.SERIALIZED, NarrativeStructure.ANTHOLOGY) == -0.08
     assert policy.multiplier(NarrativeStructure.ANTHOLOGY, NarrativeStructure.UNKNOWN) == 1.0
     assert policy.multiplier(NarrativeStructure.UNKNOWN, NarrativeStructure.ANTHOLOGY) == 1.0

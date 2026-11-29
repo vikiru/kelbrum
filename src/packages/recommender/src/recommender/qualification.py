@@ -1,3 +1,5 @@
+"""Candidate qualification, storyline entrypoint nomination, and witness expansion."""
+
 from collections.abc import Callable, Sequence
 
 from graph import RelationshipIndex
@@ -21,7 +23,7 @@ def qualify_candidates(
     qualified: list[UnionCandidate] = []
     for candidate in candidates:
         candidate_id = candidate.anime_id
-        if candidate_id == source_anime_id:
+        if candidate_id == source_anime_id or candidate_id in exclusions:
             continue
         if is_eligible is not None and not is_eligible(candidate_id):
             continue
@@ -33,28 +35,8 @@ def qualify_candidates(
             )
             if not is_canonical_eligible(recommendation_entity_id):
                 continue
-        if candidate_id in exclusions:
-            continue
         qualified.append(candidate)
     return tuple(qualified)
-
-
-def recommendation_entity_ids(
-    candidates: Sequence[UnionCandidate], relationship_index: RelationshipIndex | None = None
-) -> dict[int, int]:
-    """Map member IDs to reviewed recommendation entity IDs."""
-    if relationship_index is None:
-        return {candidate.anime_id: candidate.anime_id for candidate in candidates}
-    return {
-        candidate.anime_id: relationship_index.recommendation_entity_id(candidate.anime_id) for candidate in candidates
-    }
-
-
-def canonical_candidate_ids(
-    candidates: Sequence[UnionCandidate], relationship_index: RelationshipIndex | None = None
-) -> dict[int, int]:
-    """Deprecated compatibility alias for recommendation_entity_ids."""
-    return recommendation_entity_ids(candidates, relationship_index)
 
 
 def nominate_story_line_entrypoints(
@@ -82,6 +64,8 @@ def nominate_story_line_entrypoints(
 
     for candidate in candidates:
         member_id = candidate.anime_id
+        if is_eligible is not None and not is_eligible(member_id):
+            continue
         entrypoint_id = relationship_index.story_line_entrypoint(member_id)
 
         if entrypoint_id == source_anime_id:
@@ -139,12 +123,6 @@ def nominate_story_line_entrypoints(
             ordered_entrypoints.append(build_entrypoint_candidate(entrypoint_id))
             provenance[entrypoint_id] = tuple(sorted(nominations[entrypoint_id]))
 
-    for entrypoint_id in sorted(nominations):
-        if entrypoint_id not in seen_entrypoints:
-            seen_entrypoints.add(entrypoint_id)
-            ordered_entrypoints.append(build_entrypoint_candidate(entrypoint_id))
-            provenance[entrypoint_id] = tuple(sorted(nominations[entrypoint_id]))
-
     return tuple(ordered_entrypoints), provenance
 
 
@@ -160,7 +138,7 @@ def expand_story_line_entrypoints(
     for candidate in candidates:
         entrypoint_id = candidate.anime_id
         evidence_by_witness = _evidence_by_witness(candidate)
-        endpoint_evidence = evidence_by_witness.pop(entrypoint_id, ()) or candidate.evidence
+        endpoint_evidence = evidence_by_witness.pop(entrypoint_id, ())
         entity_id = entrypoint_id
         if relationship_index is not None:
             entity_id = relationship_index.recommendation_entity_id(entrypoint_id)

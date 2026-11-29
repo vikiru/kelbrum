@@ -3,7 +3,7 @@ from recommender.surfacing import SurfacingPolicy
 
 
 def _candidate(anime_id: int, score: float = 0.9) -> RawRecommendation:
-    return RawRecommendation(anime_id, anime_id, score, (), False, False)
+    return RawRecommendation(anime_id, anime_id, score, (), semantic_available=False, categorical_available=False)
 
 
 def test_surfacing_rejects_bidirectional_same_story_collisions_and_keeps_franchise_siblings() -> None:
