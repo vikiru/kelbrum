@@ -42,24 +42,29 @@ def write_recommendation_artifacts(
     request: RecommendationExportRequest,
 ) -> None:
     """Rank the processed catalogue and write frontend-owned artifacts."""
-    log.info('Exporting recommendations and frontend artifacts for {} records.', len(records))
+    ordered_records = tuple(sorted(records, key=lambda record: record.mal_id))
+    log.info('Exporting recommendations and frontend artifacts for {:,} records.', len(ordered_records))
     resolved_provenance = msgspec.structs.replace(
         request.provenance,
-        catalogue_fingerprint=derive_payload_identity(records),
+        catalogue_fingerprint=derive_payload_identity(ordered_records),
         relationship_graph_fingerprint=run.recommender.relationship_fingerprint,
     )
 
     staging = create_staging_directory(request.frontend_output_dir)
     try:
         featured_paths = write_featured_artifacts(
-            records,
+            ordered_records,
             output_dir=staging,
             relationship_index=request.relationship_index,
         )
-        projections = write_catalogue_projections(records, output_dir=staging)
+        projections = write_catalogue_projections(ordered_records, output_dir=staging)
+        log.info(
+            'Wrote featured, filter-index, metadata, and search projections for {:,} records.',
+            len(ordered_records),
+        )
         write_recommendation_chunks(
             run.recommender,
-            records,
+            ordered_records,
             RecommendationChunkRequest(
                 output_path=request.recommendation_path,
                 recommendation_config=request.recommendation_config,
@@ -68,8 +73,9 @@ def write_recommendation_artifacts(
                 run_id=request.run_id,
             ),
         )
+        log.info('Writing full detail artifacts and publishing frontend data.')
         export_catalogue_stage(
-            records,
+            ordered_records,
             full_entries,
             recommendation_path=request.recommendation_path,
             output_dir=staging,
@@ -77,9 +83,9 @@ def write_recommendation_artifacts(
             featured_paths=featured_paths,
             projections=projections,
         )
-        validate_staged_artifacts(staging, len(records))
+        validate_staged_artifacts(staging, len(ordered_records))
         publish_staged_directory(staging, request.frontend_output_dir)
-    except Exception:
+    except BaseException:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
         raise
