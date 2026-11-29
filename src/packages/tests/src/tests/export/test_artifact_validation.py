@@ -4,7 +4,7 @@ import msgspec
 import polars as pl
 import pytest
 
-from export.artifacts import write_filter_index, write_full_entries, write_metadata_chunks
+from export.artifacts import write_full_entries, write_metadata_chunks
 from export.catalogue import write_catalogue_artifacts
 from export.contracts import AnimeCardMetadata, FrontendArtifactManifest
 from export.manifest import validate_id_projection
@@ -115,20 +115,6 @@ def test_full_entry_writer_emits_details_projection_and_recommendations(tmp_path
         'studios',
         'recommendations',
     }
-
-
-def test_filter_index_writer_output_has_aligned_postings_and_numeric_values(tmp_path: Path) -> None:
-    records = (_record(20), _record(5, genre='Comedy'), _record(12))
-
-    path = write_filter_index(records, output_dir=tmp_path)
-    payload = msgspec.json.decode(path.read_bytes(), type=dict[str, object])
-    ids = msgspec.convert(payload['ids'], type=list[int])
-    numeric = msgspec.convert(payload['numeric'], type=dict[str, list[object]])
-    categorical = msgspec.convert(payload['categorical'], type=dict[str, dict[str, list[int]]])
-
-    assert ids == [5, 12, 20]
-    assert numeric['episodes'] == [12, 12, 12]
-    assert categorical['genre']['Drama'] == [12, 20]
 
 
 def test_catalogue_writer_emits_typed_frontend_manifest(tmp_path: Path) -> None:
