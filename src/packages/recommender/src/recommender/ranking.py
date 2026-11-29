@@ -38,14 +38,14 @@ class ScoreDescending:
             sorted(
                 candidates,
                 key=lambda item: (
+                    -item.score,
                     -shared_tag_counts.get(item.recommendation_entity_id, 0),
                     -len(item.retrieval_paths),
-                    -item.score,
                     item.recommendation_entity_id,
                 ),
             )
         )
 
 
-def _candidate_sort_key(item: ScoredCandidate) -> tuple[int, float, int]:
-    return -len(item.retrieval_paths), -item.score, item.recommendation_entity_id
+def _candidate_sort_key(item: ScoredCandidate) -> tuple[float, int, int]:
+    return -item.score, -len(item.retrieval_paths), item.recommendation_entity_id

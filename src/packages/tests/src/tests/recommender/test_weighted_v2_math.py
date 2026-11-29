@@ -111,7 +111,7 @@ def test_synopsis_semantic_weight_uses_zero_padded_mean_paths() -> None:
     direct = index.rank(0, limit=3)
     streaming = index.rank_many_streaming((0,), limit=3, candidate_batch_size=2)[0]
 
-    assert direct == ((30, pytest.approx(0.8)), (20, pytest.approx(1.0 / 3.0)))
+    assert direct == ((30, pytest.approx(0.8)), (20, pytest.approx(0.5)))
     assert tuple(anime_id for anime_id, _ in streaming) == tuple(anime_id for anime_id, _ in direct)
     assert tuple(score for _, score in streaming) == pytest.approx(tuple(score for _, score in direct))
     assert weighted_similarity(_semantic_synopsis_fixture(), 0, 2, properties=properties) == pytest.approx(0.8)
@@ -270,3 +270,33 @@ def test_rank_rejects_invalid_source_and_streaming_batch_size() -> None:
         index.rank(-1)
     with pytest.raises(ValueError, match='positive'):
         index.rank_many_streaming((0,), candidate_batch_size=0)
+
+
+def test_asymmetric_tversky_rank_matches_streaming_rank() -> None:
+    bundle = FeatureBundle(
+        np.asarray([10, 20, 30], dtype=np.int64),
+        (
+            FeatureBlock(
+                'tags',
+                'dense',
+                np.asarray(
+                    [
+                        [1.0, 0.0, 0.0, 0.0],
+                        [1.0, 1.0, 1.0, 1.0],
+                        [1.0, 1.0, 0.0, 0.0],
+                    ],
+                    dtype=np.float32,
+                ),
+                ('a', 'b', 'c', 'd'),
+                ('tags',),
+            ),
+        ),
+    )
+    properties = (SimilarityProperty('tags', 1.0, metric=Similarity.TVERSKY, contributes_to_content=True),)
+    index = WeightedV2Index(bundle, properties=properties)
+
+    direct = index.rank(0, limit=2)
+    streaming = index.rank_many_streaming((0,), limit=2, candidate_batch_size=1)[0]
+
+    assert tuple(anime_id for anime_id, _ in direct) == tuple(anime_id for anime_id, _ in streaming)
+    assert tuple(score for _, score in direct) == pytest.approx(tuple(score for _, score in streaming))

@@ -10,7 +10,9 @@ from features.categorical_blocks import CategoricalEncoding, CategoricalProperty
 from features.tags import Tag, TagAssignment, apply_tag_assignments, get_tag_salience
 from recommender.guards import NON_NARRATIVE_TAGS, SPECIFIC_HOOK_AND_TONE_TAGS
 from recommender.pipeline import _build_structured_indexes
-from recommender.scoring import make_salience_weighted_tag_metric, score_candidates
+from recommender.post_ranking import apply_metadata_post_ranking
+from recommender.post_ranking_metadata import AnimePostRankingMetadata, EffectiveFormat
+from recommender.scoring import ScoredCandidate, make_salience_weighted_tag_metric, score_candidates
 from recommender.structure_policy import (
     DEFAULT_NARRATIVE_STRUCTURE_POLICY,
     NarrativeStructure,
@@ -39,9 +41,9 @@ def test_procedural_is_independent_of_narrative_structure(tag: Tag, structure: N
 
 @pytest.mark.parametrize('tag', POLICY_TAGS)
 def test_narrative_form_neither_adds_similarity_nor_dilutes_content(tag: Tag) -> None:
-    idf_cases: tuple[Mapping[str, float] | None, ...] = (None, {tag: 100.0, Tag.REVENGE: 2.0})
-    for idfs in idf_cases:
-        metric = make_salience_weighted_tag_metric(idf_map=idfs)
+    weight_cases: tuple[Mapping[str, float] | None, ...] = (None, {tag: 100.0, Tag.REVENGE: 2.0})
+    for weights in weight_cases:
+        metric = make_salience_weighted_tag_metric(weight_map=weights)
         assert metric(frozenset({tag}), frozenset({tag})) == 0.0
         assert metric(frozenset({Tag.REVENGE, tag}), frozenset({Tag.REVENGE})) == 1.0
         assert metric(frozenset({Tag.REVENGE}), frozenset({Tag.REVENGE, tag})) == 1.0
@@ -81,7 +83,7 @@ def test_shared_narrative_form_does_not_retrieve_candidates() -> None:
 def test_policy_tags_do_not_change_content_score_but_still_drive_narrative_policy() -> None:
     candidate = UnionCandidate(2, (PathEvidence('embedding', 1, 0.7),))
 
-    def score(tags: Mapping[int, tuple[str, ...]], *, narrative_policy: bool = False) -> float:
+    def score(tags: Mapping[int, tuple[str, ...]]) -> tuple[ScoredCandidate, ...]:
         return score_candidates(
             1,
             (candidate,),
@@ -89,10 +91,65 @@ def test_policy_tags_do_not_change_content_score_but_still_drive_narrative_polic
             themes_by_id={},
             tags_by_id=tags,
             demographics_by_id={},
-            structure_policy=DEFAULT_NARRATIVE_STRUCTURE_POLICY if narrative_policy else None,
-        )[0].score
+        )
 
-    baseline = score({1: (Tag.REVENGE,), 2: (Tag.REVENGE,)})
+    baseline_scored = score({1: (Tag.REVENGE,), 2: (Tag.REVENGE,)})
     policy_tags = {1: (Tag.REVENGE, Tag.ANTHOLOGY), 2: (Tag.REVENGE, Tag.SERIALIZED)}
-    assert score(policy_tags) == baseline
-    assert score(policy_tags, narrative_policy=True) == pytest.approx(baseline * 0.92)
+    policy_scored = score(policy_tags)
+    assert policy_scored[0].score == baseline_scored[0].score
+
+    meta = {
+        1: AnimePostRankingMetadata(
+            anime_id=1,
+            anime_type='TV',
+            demographic='Shounen',
+            rating='PG-13',
+            year=2020,
+            mainline_runtime_minutes=288.0,
+            effective_format=EffectiveFormat.SERIES_STANDARD,
+            storyline_episodes=12,
+            demographics=('Shounen',),
+            studios=(),
+            score=8.0,
+            is_award_winning=False,
+        ),
+        2: AnimePostRankingMetadata(
+            anime_id=2,
+            anime_type='TV',
+            demographic='Shounen',
+            rating='PG-13',
+            year=2020,
+            mainline_runtime_minutes=288.0,
+            effective_format=EffectiveFormat.SERIES_STANDARD,
+            storyline_episodes=12,
+            demographics=('Shounen',),
+            studios=(),
+            score=8.0,
+            is_award_winning=False,
+        ),
+    }
+    profiles = {
+        1: resolve_narrative_profile(frozenset(policy_tags[1])),
+        2: resolve_narrative_profile(frozenset(policy_tags[2])),
+    }
+    baseline_post_ranked = apply_metadata_post_ranking(
+        1,
+        policy_scored,
+        meta_by_id=meta,
+        tags_by_id={1: frozenset(policy_tags[1]), 2: frozenset(policy_tags[2])},
+        index_by_id={1: 0, 2: 1},
+    )
+    post_ranked = apply_metadata_post_ranking(
+        1,
+        policy_scored,
+        meta_by_id=meta,
+        tags_by_id={1: frozenset(policy_tags[1]), 2: frozenset(policy_tags[2])},
+        index_by_id={1: 0, 2: 1},
+        structure_policy=DEFAULT_NARRATIVE_STRUCTURE_POLICY,
+        narrative_profiles_by_id=profiles,
+    )
+    expected_multiplier = DEFAULT_NARRATIVE_STRUCTURE_POLICY.multiplier(
+        NarrativeStructure.ANTHOLOGY,
+        NarrativeStructure.SERIALIZED,
+    )
+    assert post_ranked[0].score == pytest.approx(baseline_post_ranked[0].score * expected_multiplier)

@@ -34,13 +34,11 @@ class RecommenderPlan(msgspec.Struct, frozen=True):
     availability_policy: AvailabilityPolicy | None = None
     availability_policy_identity: str = 'default'
     relationship_policy_identity: str = 'canonical-franchise-v1'
-    retrieval_limit: int = 600
+    retrieval_limit: int = 500
     retrieval_batch_size: int = 4096
     retrieval_group_budget: RetrievalGroupBudget | None = msgspec.field(default_factory=RetrievalGroupBudget)
     gated_synopsis_transfer: bool = True
     evidence_qualified_multiplier: bool = True
-    weak_maturity_demotion: bool = False
-    weak_maturity_demotion_penalty: float = 0.02
     embedding_gate_low: float = 0.42
     embedding_gate_high: float = 0.54
     pure_tone_contradiction_guard: bool = True
@@ -70,8 +68,6 @@ class RecommenderPlan(msgspec.Struct, frozen=True):
             raise ValueError('availability policy identity cannot be empty')
         if not self.relationship_policy_identity.strip():
             raise ValueError('relationship policy identity cannot be empty')
-        if not isfinite(self.weak_maturity_demotion_penalty) or self.weak_maturity_demotion_penalty < 0.0:
-            raise ValueError('weak maturity demotion penalty cannot be negative')
         if not isfinite(self.embedding_gate_low) or not isfinite(self.embedding_gate_high):
             raise ValueError('embedding gate thresholds must be finite')
         if self.embedding_gate_low < 0.0 or self.embedding_gate_high <= self.embedding_gate_low:
@@ -97,8 +93,6 @@ class RecommenderPlan(msgspec.Struct, frozen=True):
                 'scoring_version': 'scoring-v3-3',
                 'gated_synopsis_transfer': self.gated_synopsis_transfer,
                 'evidence_qualified_multiplier': self.evidence_qualified_multiplier,
-                'weak_maturity_demotion': self.weak_maturity_demotion,
-                'weak_maturity_demotion_penalty': self.weak_maturity_demotion_penalty,
                 'embedding_gate': (self.embedding_gate_low, self.embedding_gate_high),
                 'pure_tone_contradiction_guard': self.pure_tone_contradiction_guard,
                 'metadata_post_ranking': self.metadata_post_ranking,

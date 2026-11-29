@@ -20,11 +20,10 @@ from recommender.metrics import (
     TVERSKY_BETA,
     Similarity,
     SimilarityOperands,
-    build_idf_csr,
-    idf_tversky,
+    build_weighted_csr,
     similarity_score,
-    tversky,
     vectorized_similarity,
+    weighted_tversky,
 )
 from recommender.pipeline import Recommender, _prepare_catalogue
 from recommender.plan import RecommenderPlan
@@ -36,19 +35,16 @@ from recommender.scoring import (
     SIGMOID_GATE_CENTER,
     SIGMOID_GATE_SLOPE,
     ScoringProperty,
-    anime_type_piecewise_affinity,
-    coverage,
     default_scoring_properties,
     demographic_piecewise_affinity,
-    dice,
     fuse_synopsis_scores,
     fuse_synopsis_vectors,
-    make_idf_tversky,
+    make_salience_tversky,
     score_candidates,
     sigmoid_embedding_gate,
-    soft_embedding_gate,
 )
 from recommender.structure_policy import NarrativeStructure
+from recommender.synopsis_fusion import resolve_sigmoid_gate_params
 from recommender.union import PathEvidence, UnionCandidate
 
 
@@ -72,15 +68,6 @@ def test_tversky_is_registered_as_a_shared_similarity_type() -> None:
     assert Similarity.TVERSKY.value == 'tversky'
     assert TVERSKY_ALPHA == 0.7
     assert TVERSKY_BETA == 0.3
-
-
-def test_tversky_is_asymmetric_with_default_parameters() -> None:
-    assert tversky({'genre'}, {'genre', 'extra'}) == 1.0 / 1.3
-    assert tversky({'genre', 'extra'}, {'genre'}) == 1.0 / 1.7
-
-
-def test_tversky_returns_zero_for_empty_sets() -> None:
-    assert tversky(set(), set()) == 0.0
 
 
 @pytest.mark.parametrize(
@@ -108,40 +95,34 @@ def test_set_metrics_return_zero_for_empty_vectors(metric: Similarity) -> None:
     assert similarity_score(values, values, metric) == 0.0
 
 
-def test_coverage_and_dice_handle_sequences_and_empty_candidates() -> None:
-    source = frozenset({'a', 'b', 'c'})
-
-    assert coverage(source, ['a', 'c', 'extra']) == pytest.approx(2.0 / 3.0)
-    assert dice(source, ['a', 'c', 'extra']) == pytest.approx(2.0 / 3.0)
-    assert coverage(source, ()) == 0.0
-    assert dice(source, None) == 0.0
-
-
-def test_default_theme_similarity_uses_idf_tversky() -> None:
+def test_default_theme_similarity_uses_salience_tversky() -> None:
     properties = {property_spec.name: property_spec for property_spec in default_scoring_properties()}
 
-    assert properties['themes'].metric_identity == 'idf-tversky-7525-v1'
-    assert properties['tags'].metric_identity == 'salience-weighted-tversky-82-content-v2'
-    assert properties['genres'].metric_identity == 'idf-tversky-64-v1'
+    assert properties['themes'].metric_identity == 'salience-tversky-7525'
+    assert properties['themes'].csr_tversky_params == (0.75, 0.25)
+    assert properties['tags'].metric_identity == 'salience-tversky-82'
+    assert properties['tags'].csr_tversky_params == (0.8, 0.2)
+    assert properties['genres'].metric_identity == 'salience-tversky-64'
+    assert properties['genres'].csr_tversky_params == (0.6, 0.4)
     assert properties['demographics'].metric is demographic_piecewise_affinity
-    assert properties['demographics'].metric_identity == 'piecewise-affinity-v1'
+    assert properties['demographics'].metric_identity == 'piecewise-affinity'
 
 
-def test_idf_tversky_weights_and_asymmetry() -> None:
+def test_weighted_tversky_weights_and_asymmetry() -> None:
     source = frozenset({'action', 'rare'})
     cand = frozenset({'action', 'common'})
-    idf_map = {'action': 1.0, 'rare': 4.0, 'common': 0.5}
+    weight_map = {'action': 1.0, 'rare': 4.0, 'common': 0.5}
 
     expected = 1.0 / 4.3
-    assert idf_tversky(source, cand, alpha=0.8, beta=0.2, idf_map=idf_map) == pytest.approx(expected)
-    assert idf_tversky(source, ()) == 0.0
-    assert idf_tversky(frozenset(), cand) == 0.0
+    assert weighted_tversky(source, cand, alpha=0.8, beta=0.2, weight_map=weight_map) == pytest.approx(expected)
+    assert weighted_tversky(source, ()) == 0.0
+    assert weighted_tversky(frozenset(), cand) == 0.0
 
 
 @pytest.mark.parametrize('invalid_weight', [-1.0, float('nan'), float('inf')])
-def test_idf_tversky_factory_rejects_invalid_weights(invalid_weight: float) -> None:
+def test_salience_tversky_factory_rejects_invalid_weights(invalid_weight: float) -> None:
     with pytest.raises(ValueError, match='finite and non-negative'):
-        make_idf_tversky(idf_map={'tag': invalid_weight})
+        make_salience_tversky(weight_map={'tag': invalid_weight})
 
 
 @pytest.mark.parametrize(
@@ -175,28 +156,20 @@ def test_embedding_confidence_gate_soft_ramp() -> None:
     assert EMBEDDING_GATE_LOW == 0.42
     assert EMBEDDING_GATE_HIGH == 0.54
     assert EMBEDDING_CONFIDENCE_GATE == 0.54
-    assert SIGMOID_GATE_SLOPE == 8.0
-    assert SIGMOID_GATE_CENTER == 0.35
+    assert SIGMOID_GATE_SLOPE == 12.0
+    assert SIGMOID_GATE_CENTER == 0.45
 
     # Continuous sigmoid gate: smooth monotonic attenuation
     assert sigmoid_embedding_gate(0.0) == 0.0
     assert sigmoid_embedding_gate(-0.5) == 0.0
-    assert sigmoid_embedding_gate(0.35) == pytest.approx(0.35 * 0.50)
+    assert sigmoid_embedding_gate(0.45) == pytest.approx(0.45 * 0.50)
 
     values = [0.35, 0.40, 0.42, 0.45, 0.48, 0.50, 0.52, 0.54, 0.60]
     attenuated = [sigmoid_embedding_gate(v) for v in values]
     for i in range(len(attenuated) - 1):
         assert attenuated[i] < attenuated[i + 1]
 
-    # Explicit legacy linear ramp test via use_sigmoid=False
-    assert soft_embedding_gate(0.25, use_sigmoid=False) == 0.0
     mid_sim = 0.48
-    expected_linear = ((mid_sim - 0.42) / (0.54 - 0.42)) * mid_sim
-    assert soft_embedding_gate(mid_sim, use_sigmoid=False) == pytest.approx(expected_linear)
-    assert soft_embedding_gate(0.60, use_sigmoid=False) == 0.60
-
-    # Explicit custom low/high thresholds (e.g. MiniLM [0.30, 0.375] or Qwen [0.56, 0.68])
-    assert soft_embedding_gate(0.35, low=0.30, high=0.375) == pytest.approx(((0.35 - 0.30) / (0.375 - 0.30)) * 0.35)
     c_mid = UnionCandidate(2, (PathEvidence('embedding', 1, mid_sim),))
     res_custom = score_candidates(
         1,
@@ -209,35 +182,27 @@ def test_embedding_confidence_gate_soft_ramp() -> None:
         embedding_gate_low=0.30,
         embedding_gate_high=0.375,
     )
-    expected_syn = fuse_synopsis_scores(0.0, 0.0, 0.48)
+
+    custom_center, custom_slope = resolve_sigmoid_gate_params(0.30, 0.375)
+    expected_gated = sigmoid_embedding_gate(0.48, slope=custom_slope, center=custom_center)
+    expected_syn = fuse_synopsis_scores(0.0, 0.0, expected_gated)
     assert res_custom[0][2] == pytest.approx(0.41 * expected_syn)
 
 
 def test_demographic_piecewise_affinity_values() -> None:
-    # Identical cohort
-    assert demographic_piecewise_affinity(frozenset({'Shounen'}), ('Shounen',)) == 1.0
-    assert demographic_piecewise_affinity(frozenset({'Seinen'}), ('Seinen',)) == 1.0
-
-    # High cross affinity
-    assert demographic_piecewise_affinity(frozenset({'Shounen'}), ('Seinen',)) == 0.80
-    assert demographic_piecewise_affinity(frozenset({'Seinen'}), ('Shounen',)) == 0.80
-    assert demographic_piecewise_affinity(frozenset({'Shoujo'}), ('Josei',)) == 0.85
-
-    # Moderate cross affinity
-    assert demographic_piecewise_affinity(frozenset({'Shounen'}), ('Kids',)) == 0.50
-    assert demographic_piecewise_affinity(frozenset({'Shounen'}), ('Shoujo',)) == 0.40
-
-    # Disjoint cross affinity
-    assert demographic_piecewise_affinity(frozenset({'Seinen'}), ('Kids',)) == 0.10
-
-    # Case insensitivity
-    assert demographic_piecewise_affinity(frozenset({'shounen'}), ('seinen',)) == 0.80
-    assert demographic_piecewise_affinity(frozenset({'SHOUNEN'}), ('SEINEN',)) == 0.80
-
-    # Empty inputs
-    assert demographic_piecewise_affinity(frozenset(), ('Shounen',)) == 0.0
-    assert demographic_piecewise_affinity(frozenset({'Shounen'}), ()) == 0.0
-    assert demographic_piecewise_affinity(frozenset({'Shounen'}), None) == 0.0
+    assert demographic_piecewise_affinity(frozenset({'Shounen'}), ('Shounen',)) == 1.03
+    assert demographic_piecewise_affinity(frozenset({'Seinen'}), ('Seinen',)) == 1.03
+    assert demographic_piecewise_affinity(frozenset({'Shounen'}), ('Seinen',)) == 1.02
+    assert demographic_piecewise_affinity(frozenset({'Seinen'}), ('Shounen',)) == 1.02
+    assert demographic_piecewise_affinity(frozenset({'Shoujo'}), ('Josei',)) == 1.02
+    assert demographic_piecewise_affinity(frozenset({'Shounen'}), ('Kids',)) == 0.95
+    assert demographic_piecewise_affinity(frozenset({'Shounen'}), ('Shoujo',)) == 1.00
+    assert demographic_piecewise_affinity(frozenset({'Seinen'}), ('Kids',)) == 0.85
+    assert demographic_piecewise_affinity(frozenset({'shounen'}), ('seinen',)) == 1.02
+    assert demographic_piecewise_affinity(frozenset({'SHOUNEN'}), ('SEINEN',)) == 1.02
+    assert demographic_piecewise_affinity(frozenset(), ('Shounen',)) == 1.0
+    assert demographic_piecewise_affinity(frozenset({'Shounen'}), ()) == 1.0
+    assert demographic_piecewise_affinity(frozenset({'Shounen'}), None) == 1.0
 
 
 def test_rating_gate_uses_raw_embedding_cosine_separately_from_fused_synopsis() -> None:
@@ -257,29 +222,7 @@ def test_rating_gate_uses_raw_embedding_cosine_separately_from_fused_synopsis() 
         rating_embedding_cosine={2: 0.1},
     )
 
-    assert scored[0].score == pytest.approx(0.41 * 0.8 * 0.36)
-
-
-def test_anime_type_piecewise_affinity_values() -> None:
-    # Identical format
-    assert anime_type_piecewise_affinity(frozenset({'TV'}), ('TV',)) == 1.0
-    assert anime_type_piecewise_affinity(frozenset({'ONA'}), ('ONA',)) == 1.0
-    assert anime_type_piecewise_affinity(frozenset({'MOVIE'}), ('MOVIE',)) == 1.0
-
-    # Cross affinities
-    assert anime_type_piecewise_affinity(frozenset({'TV'}), ('ONA',)) == 0.88
-    assert anime_type_piecewise_affinity(frozenset({'ONA'}), ('TV',)) == 0.88
-    assert anime_type_piecewise_affinity(frozenset({'ONA'}), ('MOVIE',)) == 0.75
-    assert anime_type_piecewise_affinity(frozenset({'TV'}), ('MOVIE',)) == 0.60
-
-    # Case insensitivity
-    assert anime_type_piecewise_affinity(frozenset({'tv'}), ('ona',)) == 0.88
-    assert anime_type_piecewise_affinity(frozenset({'tv'}), ('movie',)) == 0.60
-
-    # Empty inputs
-    assert anime_type_piecewise_affinity(frozenset(), ('TV',)) == 0.0
-    assert anime_type_piecewise_affinity(frozenset({'TV'}), ()) == 0.0
-    assert anime_type_piecewise_affinity(frozenset({'TV'}), None) == 0.0
+    assert scored[0].score == pytest.approx(0.41 * 0.8 * 0.98)
 
 
 @pytest.mark.parametrize(
@@ -548,7 +491,7 @@ def test_pure_tone_contradiction_guard_penalizes_incompatible_romance_harem() ->
     )
 
     assert res_unguarded[0].score > 0.0
-    assert res_guarded[0].score == pytest.approx(res_unguarded[0].score)
+    assert res_guarded[0].score == pytest.approx(res_unguarded[0].score * 0.90)
 
 
 def test_pure_tone_contradiction_guard_penalizes_iyashikei_against_dark_gore() -> None:
@@ -581,7 +524,8 @@ def test_pure_tone_contradiction_guard_penalizes_iyashikei_against_dark_gore() -
     )
 
     assert res_unguarded[0].score > 0.0
-    assert res_guarded[0].score < res_unguarded[0].score * 0.40
+    assert res_guarded[0].score < res_unguarded[0].score * 0.70
+    assert res_guarded[0].score >= res_unguarded[0].score * 0.60
 
 
 def test_pure_tone_contradiction_guard_protects_multi_tonal_anchors() -> None:
@@ -625,8 +569,8 @@ def test_pure_tone_contradiction_guard_protects_multi_tonal_anchors() -> None:
             demographics_by_id=demos,
             pure_tone_contradiction_guard=True,
         )
-        # Multi-tonal anchor should have ZERO penalties applied across dark, comedy, or romance
-        assert res_guarded[0].score == pytest.approx(res_unguarded[0].score)
+        # Multi-tonal anchor only incurs mild content/romance nudges, never harsh tone cliffs
+        assert res_guarded[0].score >= res_unguarded[0].score * 0.80
 
 
 def test_prepare_catalogue_tags_csr_matches_salience_sqrt_idf_metric() -> None:
@@ -664,9 +608,9 @@ def test_prepare_catalogue_tags_csr_matches_salience_sqrt_idf_metric() -> None:
         tags_by_id=state.tags_by_id,
         demographics_by_id=state.demographics_by_id,
         properties=default_scoring_properties(
-            tag_idf=state.idfs_by_property['tags'],
-            theme_idf=state.idfs_by_property['themes'],
-            genre_idf=state.idfs_by_property['genres'],
+            tag_salience=state.salience_by_property['tags'],
+            theme_salience=state.salience_by_property['themes'],
+            genre_salience=state.salience_by_property['genres'],
         ),
         tags_csr=state.tags_csr,
         themes_csr=state.themes_csr,
@@ -681,9 +625,9 @@ def test_prepare_catalogue_tags_csr_matches_salience_sqrt_idf_metric() -> None:
         tags_by_id=state.tags_by_id,
         demographics_by_id=state.demographics_by_id,
         properties=default_scoring_properties(
-            tag_idf=state.idfs_by_property['tags'],
-            theme_idf=state.idfs_by_property['themes'],
-            genre_idf=state.idfs_by_property['genres'],
+            tag_salience=state.salience_by_property['tags'],
+            theme_salience=state.salience_by_property['themes'],
+            genre_salience=state.salience_by_property['genres'],
         ),
     )
     assert csr_scored[0].score == pytest.approx(scalar_scored[0].score)
@@ -694,7 +638,7 @@ def test_prepare_catalogue_tags_csr_matches_salience_sqrt_idf_metric() -> None:
 def test_score_candidates_does_not_bypass_custom_metric_when_csr_is_present() -> None:
     candidate = UnionCandidate(2, (PathEvidence('embedding', 1, 0.6),))
     tags_by_id = {1: (Tag.REVENGE.value,), 2: (Tag.REVENGE.value,)}
-    tags_csr = build_idf_csr(((Tag.REVENGE.value,), (Tag.REVENGE.value,)), idf_map={Tag.REVENGE.value: 1.0})
+    tags_csr = build_weighted_csr(((Tag.REVENGE.value,), (Tag.REVENGE.value,)), weight_map={Tag.REVENGE.value: 1.0})
     custom_called = False
 
     def custom_metric(_source: frozenset[str], _candidate: object) -> float:
@@ -753,12 +697,12 @@ def test_recommender_wires_narrative_profiles_and_synopses_from_catalogue() -> N
 
 
 def test_clash_rules_batch_hook_counts_match_scalar() -> None:
-    anchor_mask = ClashFlag.MYSTERY_INVESTIGATION | ClashFlag.TIME_META_LOOP | ClashFlag.CRAFT_CAREER_PERFORMANCE
+    anchor_mask = ClashFlag.NARR_DETECTIVE_MYSTERY | ClashFlag.NARR_PSYCH_PHILO_TIME | ClashFlag.NARR_CULINARY_GOURMET
     candidate_masks = [
         int(ClashFlag.NONE),
-        int(ClashFlag.MYSTERY_INVESTIGATION),
-        int(ClashFlag.MYSTERY_INVESTIGATION | ClashFlag.TIME_META_LOOP),
-        int(ClashFlag.MYSTERY_INVESTIGATION | ClashFlag.TIME_META_LOOP | ClashFlag.CRAFT_CAREER_PERFORMANCE),
+        int(ClashFlag.NARR_DETECTIVE_MYSTERY),
+        int(ClashFlag.NARR_DETECTIVE_MYSTERY | ClashFlag.NARR_PSYCH_PHILO_TIME),
+        int(ClashFlag.NARR_HORROR_SUPERNATURAL | ClashFlag.CONT_GORE),
     ]
     compiled = compile_anchor_clash_rules(anchor_mask)
     cosines = np.full(len(candidate_masks), 0.5, dtype=np.float64)

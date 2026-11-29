@@ -8,9 +8,9 @@ from recommender.union import RetrievalGroupBudget
 
 def test_recommender_plan_defaults_to_production_configuration() -> None:
     plan = RecommenderPlan()
-    assert plan.retrieval_paths == ('embedding', 'weighted-v2', 'bm25', 'themes', 'genres', 'tags', 'lsa')
+    assert plan.retrieval_paths == ('embedding', 'weighted-v2', 'themes', 'genres', 'tags')
     assert plan.retrieval_group_budget == RetrievalGroupBudget(
-        semantic=600, structured=600, neighbourhood=200, affinity=60
+        semantic=500, structured=50, neighbourhood=100, affinity=60
     )
     assert plan.gated_synopsis_transfer is True
     assert plan.evidence_qualified_multiplier is True
@@ -19,7 +19,7 @@ def test_recommender_plan_defaults_to_production_configuration() -> None:
     assert plan.pure_tone_contradiction_guard is True
     assert plan.generic_genre_suppression is True
     assert plan.hook_tag_promotion is True
-    assert plan.scoring_paths == ('bm25', 'lsa', 'embedding')
+    assert plan.scoring_paths == ('bm25', 'embedding')
 
 
 def test_bm25_can_remain_a_retrieval_path_without_scoring() -> None:
@@ -53,10 +53,7 @@ def test_recommender_plan_identity_includes_structure_and_language_policies() ->
     default_id = RecommenderPlan().identity
     assert RecommenderPlan(structure_policy=None).identity != default_id
     assert (
-        RecommenderPlan(structure_policy=NarrativeStructurePolicy(anthology_to_anthology_boost=1.25)).identity
-        != default_id
+        RecommenderPlan(structure_policy=NarrativeStructurePolicy(same_structure_log_boost=0.05)).identity != default_id
     )
     assert RecommenderPlan(language_policy=None).identity != default_id
-    assert (
-        RecommenderPlan(language_policy=LanguageCompatibilityPolicy(cross_language_dampen=0.50)).identity != default_id
-    )
+    assert RecommenderPlan(language_policy=LanguageCompatibilityPolicy(cosine_ramp_high=0.70)).identity != default_id

@@ -1,30 +1,17 @@
+"""Scoring guard constants for umbrella genres, backdrop themes, and hook tags."""
+
 from typing import Final
 
 from anime_catalogue.tags import (
-    CORE_HOOK_TAGS,
+    CORE_NARRATIVE_TAGS,
     NARRATIVE_POLICY_TAGS,
-    PERSONA_CAST_TAGS,
-    SETTING_BACKDROP_TAGS,
+    PERSONA_RELATIONSHIP_TAGS,
+    SETTING_WORLD_TAGS,
     TONE_ATMOSPHERE_TAGS,
 )
-from anime_catalogue.taxonomy import SETTING_BACKDROP_THEMES as SETTING_BACKDROP_THEMES
-from anime_catalogue.taxonomy import Genre, Theme
+from anime_catalogue.taxonomy import UMBRELLA_GENRES, Genre
 
-GENERIC_BROAD_GENRES: Final[frozenset[Genre]] = frozenset(
-    {
-        Genre.ACTION,
-        Genre.COMEDY,
-        Genre.DRAMA,
-        Genre.FANTASY,
-        Genre.SCI_FI,
-        Genre.SUPERNATURAL,
-        Genre.ADVENTURE,
-        Genre.ROMANCE,
-        Genre.SLICE_OF_LIFE,
-        Genre.MYSTERY,
-    }
-)
-GENERIC_BROAD_THEMES: Final[frozenset[Theme]] = SETTING_BACKDROP_THEMES
+GENERIC_BROAD_GENRES: Final[frozenset[Genre]] = UMBRELLA_GENRES
 
 GENERIC_BROAD_GENRE_DAMPING_FACTOR: Final[float] = 0.35
 GENERIC_BROAD_GENRE_NARRATIVE_THRESHOLD: Final[float] = 0.45
@@ -32,14 +19,11 @@ GENERIC_BROAD_THEME_NARRATIVE_THRESHOLD: Final[float] = 0.45
 GENERIC_BROAD_THEME_DAMPING_FACTOR: Final[float] = 0.50
 SPARSE_ANCHOR_GENRE_DAMPING_FACTOR: Final[float] = 0.50
 SPARSE_ANCHOR_NARRATIVE_THRESHOLD: Final[float] = 0.40
-SPECIFIC_HOOK_AND_TONE_TAGS: Final[frozenset[str]] = frozenset(CORE_HOOK_TAGS | TONE_ATMOSPHERE_TAGS)
-NON_NARRATIVE_TAGS: Final[frozenset[str]] = frozenset(PERSONA_CAST_TAGS | SETTING_BACKDROP_TAGS | NARRATIVE_POLICY_TAGS)
-HOOK_TAG_SALIENCE_MULTIPLIER: Final[float] = 1.18
-MIN_SHARED_HOOK_TAGS_FOR_PROMOTION: Final[int] = 2
+SPECIFIC_HOOK_AND_TONE_TAGS: Final[frozenset[str]] = frozenset(CORE_NARRATIVE_TAGS | TONE_ATMOSPHERE_TAGS)
+NON_NARRATIVE_TAGS: Final[frozenset[str]] = frozenset(
+    PERSONA_RELATIONSHIP_TAGS | SETTING_WORLD_TAGS | NARRATIVE_POLICY_TAGS
+)
 PERSONA_ONLY_DAMPING_FACTOR: Final[float] = 0.80
 PERSONA_ONLY_DAMPING_COSINE_THRESHOLD: Final[float] = 0.42
 STORYLINE_ENTRYPOINT_COHERENCE_COSINE_THRESHOLD: Final[float] = 0.38
 STORYLINE_ENTRYPOINT_COHERENCE_DAMPING_FACTOR: Final[float] = 0.60
-SETTING_ONLY_BACKDROP_PENALTY: Final[float] = 0.75
-SPARSE_ANCHOR_DISJOINT_SUBGENRE_PENALTY: Final[float] = 0.50
-SPARSE_FANTASY_VS_ISEKAI_GAME_PENALTY: Final[float] = 0.45
