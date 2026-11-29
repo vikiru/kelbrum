@@ -16,6 +16,7 @@ dev = [
 [tool.uv]
 # The root coordinates workspace members but is not an installable package.
 package = false
+exclude-newer = "7 days"
 
 [tool.uv.workspace]
 members = ["config", "storage", "processing", "normalization", "features", "catalogue", "graph", "recommender", "pipeline", "fetch", "export", "experiments", "tests"]
@@ -70,11 +71,22 @@ select = [
   "PLW0603", # global statement
   "PLW0604", # global declaration at module level
   "PLC0415", # imports outside module scope
+  "NPY",     # NumPy best practices
+  "TID",     # tidy imports (ban relative imports)
+  "FURB",    # refurb modern Python idioms
+  "FLY",     # flynt f-string preference
+  "BLE",     # blind except detection
+  "SLF",     # private member access outside class
+  "FBT",     # boolean trap (keyword-only booleans)
+  "C90",     # McCabe cyclomatic complexity
 ]
 ignore = ["TRY003"]
 
+[tool.ruff.lint.mccabe]
+max-complexity = 21
+
 [tool.ruff.lint.per-file-ignores]
-"**/tests/**/*.py" = ["S101"]
+"**/tests/**/*.py" = ["S101", "SLF001"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["anime_catalogue", "config", "experiments", "export", "fetch", "features", "graph", "normalization", "pipeline", "processing", "recommender", "storage"]
@@ -168,6 +180,7 @@ ty = "uv run ty check"
 fetch-entries = "uv run --package fetch python -m fetch"
 update-entries = "uv run --package fetch python -m fetch --update"
 update-pipeline = "uv run --package pipeline python -m pipeline --update"
+update-pipeline-ids = "uv run --package pipeline python -m pipeline --update-ids"
 update-ids = "uv run --package fetch python -m fetch --update-ids"
 download-model = "uv run --package features python -m features.model_download"
 download-mpnet = "uv run --package features python -m features.model_download"

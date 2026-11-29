@@ -8,14 +8,15 @@ dependencies = [
   "config",
   "storage",
   "processing",
-  "normalization",
   "features",
   "recommender",
   "export",
   "fetch",
   "graph",
+  "loguru>=0.7.3",
   "msgspec>=0.18",
   "numpy>=2.0",
+  "polars>=2.0.0",
 ]
 
 [build-system]
