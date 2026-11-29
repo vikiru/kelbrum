@@ -11,18 +11,23 @@ from graph import GraphNode, GraphRelation, RelationType
 from recommender.inputs import RecommenderInputs
 from recommender.pipeline import Recommender
 from recommender.plan import RecommenderPlan
-from recommender.qualification import qualify_candidates, recommendation_entity_ids
+from recommender.qualification import qualify_candidates
 from recommender.ranking import ScoredCandidate
 from recommender.retrieval import RetrievalEngine
 from recommender.scoring import (
     ScoringProperty,
-    coverage,
     fuse_synopsis_scores,
     score_candidates,
     sigmoid_embedding_gate,
 )
 from recommender.surfacing import SurfacingPolicy
 from recommender.union import PathEvidence, RetrievalGroupBudget, UnionCandidate, build_union, reduce_path_results
+
+
+def coverage(source: frozenset[str], candidate: Sequence[str] | frozenset[str]) -> float:
+    if not source or not candidate:
+        return 0.0
+    return len(source & frozenset(candidate)) / len(source)
 
 
 class ReverseIdRanking:
@@ -190,11 +195,11 @@ def test_runtime_identity_includes_maturity_demotion_configuration() -> None:
     baseline_identity = Recommender(inputs, RecommenderPlan(retrieval_paths=paths)).policy_identity
     changed_identity = Recommender(
         inputs,
-        RecommenderPlan(retrieval_paths=paths, weak_maturity_demotion_penalty=0.03),
+        RecommenderPlan(retrieval_paths=paths, embedding_gate_low=0.35),
     ).policy_identity
     enabled_identity = Recommender(
         inputs,
-        RecommenderPlan(retrieval_paths=paths, weak_maturity_demotion=True),
+        RecommenderPlan(retrieval_paths=paths, metadata_post_ranking=False),
     ).policy_identity
 
     assert baseline_identity != changed_identity
@@ -221,7 +226,8 @@ def test_union_preserves_original_path_rank_and_post_reduction_position() -> Non
     selected = candidates[0]
     genre_evidence = next(evidence for evidence in selected.evidence if evidence.path == 'genres')
 
-    assert genre_evidence.rank == 1
+    assert selected.anime_id == 2
+    assert genre_evidence.rank == 2
     assert genre_evidence.post_reducer_position == 1
 
 
@@ -339,7 +345,7 @@ def test_scoring_properties_can_replace_metrics_without_touching_other_propertie
         properties=(ScoringProperty('themes', 1.0, coverage),),
     )
 
-    assert result == ((2, 2, 0.5, ('themes',)),)
+    assert result == ((2, 2, 0.55, ('themes',)),)
 
 
 def test_semantic_score_uses_all_default_synopsis_paths() -> None:
@@ -420,10 +426,10 @@ def test_recommender_produces_stable_in_memory_rankings() -> None:
         RecommenderPlan(retrieval_paths=('genres',)),
     )
 
-    first = recommender.recommend_ids_many((1,), limit=10)
-    second = recommender.recommend_ids_many((1,), limit=10)
+    first = recommender.recommend_batch((1,), limit=10)
+    second = recommender.recommend_batch((1,), limit=10)
 
-    assert first == second == {1: (2,)}
+    assert tuple(item.anime_id for item in first[1]) == tuple(item.anime_id for item in second[1]) == (2,)
 
 
 def build_graph_fixture(
@@ -452,7 +458,9 @@ def test_same_story_is_excluded_without_collapsing_candidate_identity() -> None:
         },
     )
 
-    assert index.cleanup(1, (1, 2, 3, 4)) == (3, 4)
+    assert index.same_story_exclusions(1) == frozenset({1, 2})
+    assert 3 not in index.same_story_exclusions(1)
+    assert 4 not in index.same_story_exclusions(1)
 
 
 def test_manual_relationships_are_symmetric_and_fingerprinted() -> None:
@@ -492,7 +500,7 @@ def test_frozen_union_keeps_highest_alias_score_and_merges_paths() -> None:
         themes_by_id={},
         tags_by_id={},
         demographics_by_id={},
-        recommendation_entity_ids=recommendation_entity_ids(qualified, index),
+        recommendation_entity_ids={c.anime_id: index.recommendation_entity_id(c.anime_id) for c in qualified},
     )
 
     assert [(item.recommendation_entity_id, item.witness_member_id) for item in result] == [(4, 4), (3, 3)]
@@ -554,7 +562,7 @@ def test_alternative_version_does_not_create_identity_or_exclusion_by_default() 
 
     assert index.recommendation_entity_id(30) == 30
     assert index.recommendation_entity_id(31) == 31
-    assert index.cleanup(30, (31,)) == (31,)
+    assert 31 not in index.same_story_exclusions(30)
 
 
 def test_spin_off_remains_a_separate_recommendation_family() -> None:
@@ -583,16 +591,10 @@ def test_unrelated_parent_story_and_spin_off_relations_remain_distinct() -> None
 
     index = build_graph_fixture(anime_ids, relations, anime_types=anime_types)
 
-    for candidate_id in range(101, 104):
+    exclusions = index.same_story_exclusions(100)
+    for candidate_id in range(101, 107):
         assert index.recommendation_entity_id(candidate_id) == candidate_id
-        assert index.cleanup(100, (candidate_id,)) == (candidate_id,)
-
-    assert index.recommendation_entity_id(104) == 104
-    assert index.cleanup(100, (104,)) == (104,)
-    assert index.recommendation_entity_id(105) == 105
-    assert index.cleanup(100, (105,)) == (105,)
-    assert index.recommendation_entity_id(106) == 106
-    assert index.cleanup(100, (106,)) == (106,)
+        assert candidate_id not in exclusions
 
 
 def test_sequel_and_alternative_edges_exclude_only_when_explicit_policy_allows() -> None:
@@ -608,4 +610,5 @@ def test_sequel_and_alternative_edges_exclude_only_when_explicit_policy_allows()
 
     assert index.recommendation_entity_id(201) == 201
     assert index.recommendation_entity_id(202) == 202
-    assert index.cleanup(200, (201, 202)) == (202,)
+    assert 201 in index.same_story_exclusions(200)
+    assert 202 not in index.same_story_exclusions(200)

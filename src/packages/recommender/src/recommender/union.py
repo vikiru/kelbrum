@@ -1,12 +1,11 @@
 """Candidate union and production retrieval-group reduction."""
 
 from collections.abc import Iterable, Mapping, Sequence
+from enum import StrEnum
 from heapq import nsmallest
 from math import isfinite
 
 import msgspec
-
-from recommender.contracts import RecommendationResult
 
 
 class PathEvidence(msgspec.Struct, frozen=True):
@@ -54,11 +53,11 @@ class UnionCandidate(msgspec.Struct, frozen=True):
 
 
 class RetrievalGroupBudget(msgspec.Struct, frozen=True):
-    """Maximum candidate IDs retained from each retrieval group."""
+    """Maximum franchise slots retained from each retrieval group."""
 
-    semantic: int = 600
-    structured: int = 600
-    neighbourhood: int = 200
+    semantic: int = 500
+    structured: int = 50
+    neighbourhood: int = 100
     affinity: int = 60
 
     def __post_init__(self) -> None:
@@ -92,49 +91,75 @@ class PathReduction(msgspec.Struct, frozen=True):
     original_path_results: tuple[tuple[str, tuple[tuple[int, float], ...]], ...]
 
 
+class RetrievalPath(StrEnum):
+    """Canonical candidate retrieval path identifiers."""
+
+    EMBEDDING = 'embedding'
+    WEIGHTED_V2 = 'weighted-v2'
+    THEMES = 'themes'
+    GENRES = 'genres'
+    TAGS = 'tags'
+    BM25 = 'bm25'
+    CHAR_3_5G_TFIDF = 'char_3_5g_tfidf'
+    LSA = 'lsa'
+    DEMOGRAPHIC = 'demographic'
+    STUDIO = 'studio'
+
+
+class RetrievalGroup(StrEnum):
+    """Canonical retrieval-group buckets used for candidate budget reduction."""
+
+    SEMANTIC = 'semantic'
+    STRUCTURED = 'structured'
+    NEIGHBOURHOOD = 'neighbourhood'
+    AFFINITY = 'affinity'
+
+
 AVAILABLE_RETRIEVAL_PATHS = (
-    'weighted-v2',
-    'genres',
-    'themes',
-    'tags',
-    'bm25',
-    'char_3_5g_tfidf',
-    'lsa',
-    'embedding',
-    'demographic',
-    'studio',
+    RetrievalPath.WEIGHTED_V2,
+    RetrievalPath.GENRES,
+    RetrievalPath.THEMES,
+    RetrievalPath.TAGS,
+    RetrievalPath.BM25,
+    RetrievalPath.CHAR_3_5G_TFIDF,
+    RetrievalPath.LSA,
+    RetrievalPath.EMBEDDING,
+    RetrievalPath.DEMOGRAPHIC,
+    RetrievalPath.STUDIO,
 )
-PATH_GROUPS = {
-    'bm25': 'semantic',
-    'char_3_5g_tfidf': 'semantic',
-    'char_tfidf': 'semantic',
-    'char': 'semantic',
-    'lsa': 'semantic',
-    'embedding': 'semantic',
-    'genres': 'structured',
-    'themes': 'structured',
-    'tags': 'structured',
-    'weighted-v2': 'neighbourhood',
-    'demographic': 'affinity',
-    'studio': 'affinity',
+PATH_GROUPS: dict[str, str] = {
+    RetrievalPath.BM25: RetrievalGroup.SEMANTIC,
+    RetrievalPath.CHAR_3_5G_TFIDF: RetrievalGroup.SEMANTIC,
+    RetrievalPath.LSA: RetrievalGroup.SEMANTIC,
+    RetrievalPath.EMBEDDING: RetrievalGroup.SEMANTIC,
+    RetrievalPath.GENRES: RetrievalGroup.STRUCTURED,
+    RetrievalPath.THEMES: RetrievalGroup.STRUCTURED,
+    RetrievalPath.TAGS: RetrievalGroup.STRUCTURED,
+    RetrievalPath.WEIGHTED_V2: RetrievalGroup.NEIGHBOURHOOD,
+    RetrievalPath.DEMOGRAPHIC: RetrievalGroup.AFFINITY,
+    RetrievalPath.STUDIO: RetrievalGroup.AFFINITY,
 }
 DEFAULT_RETRIEVAL_PATHS = (
-    'embedding',
-    'weighted-v2',
-    'bm25',
-    'themes',
-    'genres',
-    'tags',
-    'lsa',
+    RetrievalPath.EMBEDDING,
+    RetrievalPath.WEIGHTED_V2,
+    RetrievalPath.THEMES,
+    RetrievalPath.GENRES,
+    RetrievalPath.TAGS,
 )
-DEFAULT_PATH_LIMITS: dict[str, int] = {}
+DEFAULT_PATH_LIMITS: dict[str, int] = {
+    RetrievalPath.EMBEDDING: 500,
+    RetrievalPath.WEIGHTED_V2: 200,
+    RetrievalPath.GENRES: 150,
+    RetrievalPath.THEMES: 150,
+    RetrievalPath.TAGS: 150,
+}
 RETRIEVAL_REDUCER_POLICY = {
-    'group_reduction': 'raw-max-per-storyline-retrieval-group-budget-v2',
+    'group_reduction': 'raw-max-per-franchise-retrieval-group-budget-v2',
     'tie_break': 'candidate-id-ascending',
     'invalid_scores': 'discard-non-finite-and-non-positive',
 }
 RETRIEVAL_PATH_ORDER = AVAILABLE_RETRIEVAL_PATHS
-SEMANTIC_EVIDENCE_PATHS = frozenset({'bm25', 'lsa', 'embedding'})
+SEMANTIC_EVIDENCE_PATHS = frozenset({'bm25', 'char_3_5g_tfidf', 'lsa', 'embedding'})
 CATEGORICAL_EVIDENCE_PATHS = frozenset({'genres', 'themes', 'tags', 'demographic', 'studio', 'weighted-v2'})
 DEFAULT_RETRIEVAL_GROUP_BUDGET = RetrievalGroupBudget()
 UNION_POLICY_IDENTITY = 'evidence-union-v2'
@@ -156,13 +181,19 @@ def reduce_path_results(
     *,
     budgets: RetrievalGroupBudget = DEFAULT_RETRIEVAL_GROUP_BUDGET,
     story_line_entrypoint_by_id: Mapping[int, int] | None = None,
+    franchise_id_by_id: Mapping[int, int] | None = None,
 ) -> PathReduction:
-    """Apply group budgets by storyline while retaining each selected member's evidence."""
+    """Apply group budgets by franchise slot (falling back to storyline) while retaining all member evidence.
+
+    Each franchise consumes a single retrieval budget slot, carrying all of its retrieved distinct
+    storylines and constituent members forward into Stage 2/3 scoring.
+    """
     for path, _ in path_results:
         if path not in PATH_GROUPS:
             raise ValueError(f'unknown retrieval path: {path}')
 
-    group_scores = _collect_group_scores(path_results, story_line_entrypoint_by_id)
+    slot_key_by_id = franchise_id_by_id if franchise_id_by_id is not None else story_line_entrypoint_by_id
+    group_scores = _collect_group_scores(path_results, slot_key_by_id)
     group_limits = {
         'semantic': budgets.semantic,
         'structured': budgets.structured,
@@ -173,16 +204,14 @@ def reduce_path_results(
         GroupSelection(group, tuple(sorted(_top_candidate_ids(scores, group_limits[group]))))
         for group, scores in sorted(group_scores.items())
     )
-    selected_story_lines = {
-        story_line_id for selection in selected_by_group for story_line_id in selection.candidate_ids
-    }
+    selected_slots = {slot_id for selection in selected_by_group for slot_id in selection.candidate_ids}
     retained_path_results = tuple(
         (
             path,
             tuple(
                 (candidate_id, score)
                 for candidate_id, score in results
-                if _story_line_id(candidate_id, story_line_entrypoint_by_id) in selected_story_lines
+                if isfinite(score) and score > 0.0 and _slot_id(candidate_id, slot_key_by_id) in selected_slots
             ),
         )
         for path, results in path_results
@@ -193,28 +222,32 @@ def reduce_path_results(
 
 def _collect_group_scores(
     path_results: Sequence[tuple[str, Sequence[tuple[int, float]]]],
-    story_line_entrypoint_by_id: Mapping[int, int] | None,
+    slot_key_by_id: Mapping[int, int] | None,
 ) -> dict[str, dict[int, float]]:
     group_scores: dict[str, dict[int, float]] = {}
     for path, results in path_results:
-        candidates = group_scores.setdefault(PATH_GROUPS[path], {})
-        max_score = max((score for _, score in results), default=1.0)
-        scale = max_score if max_score > 0.0 else 1.0
+        group = PATH_GROUPS[path]
+        candidates = group_scores.setdefault(group, {})
+        # Keep raw similarities for structured/semantic paths so weak hits don't crowd out stronger ones.
+        if group in ('structured', 'semantic'):
+            scale = 1.0
+        else:
+            valid_scores = [score for _, score in results if isfinite(score) and score > 0.0]
+            max_score = max(valid_scores, default=1.0)
+            scale = max_score if max_score > 0.0 else 1.0
         for candidate_id, score in results:
-            story_line_id = (
-                story_line_entrypoint_by_id.get(candidate_id, candidate_id)
-                if story_line_entrypoint_by_id is not None
-                else candidate_id
-            )
+            if not isfinite(score) or score <= 0.0:
+                continue
+            slot_id = _slot_id(candidate_id, slot_key_by_id)
             normalized_score = score / scale
-            candidates[story_line_id] = max(candidates.get(story_line_id, float('-inf')), normalized_score)
+            candidates[slot_id] = max(candidates.get(slot_id, float('-inf')), normalized_score)
     return group_scores
 
 
-def _story_line_id(candidate_id: int, story_line_entrypoint_by_id: Mapping[int, int] | None) -> int:
-    if story_line_entrypoint_by_id is None:
+def _slot_id(candidate_id: int, slot_key_by_id: Mapping[int, int] | None) -> int:
+    if slot_key_by_id is None:
         return candidate_id
-    return story_line_entrypoint_by_id.get(candidate_id, candidate_id)
+    return slot_key_by_id.get(candidate_id, candidate_id)
 
 
 def _top_candidate_ids(
@@ -283,15 +316,6 @@ def build_union(
             )
         )
     return tuple(sorted(candidates, key=_candidate_order))
-
-
-def build_union_from_results(
-    path_results: Iterable[tuple[str, RecommendationResult]],
-) -> tuple[UnionCandidate, ...]:
-    """Adapt existing recommender results into one unique-ID union."""
-    return build_union(
-        (path, tuple((item.anime_id, item.score) for item in result.items)) for path, result in path_results
-    )
 
 
 def _evidence_order(item: PathEvidence) -> tuple[str, int]:

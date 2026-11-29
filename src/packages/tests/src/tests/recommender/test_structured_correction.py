@@ -3,7 +3,7 @@ import pytest
 from recommender.scoring import (
     ScoringProperty,
     fuse_synopsis_scores,
-    make_idf_tversky,
+    make_salience_tversky,
     score_candidates,
     sigmoid_embedding_gate,
 )
@@ -66,7 +66,7 @@ def test_cross_group_confidence_multipliers() -> None:
         tags_by_id={},
         demographics_by_id={},
         properties=(),
-        synopsis_scoring_paths=('bm25', 'lsa', 'embedding'),
+        synopsis_scoring_paths=('bm25', 'embedding'),
     )
     s_map = {item[0]: item[2] for item in scores}
     base_synopsis = 0.41 * fuse_synopsis_scores(0.9, 0.0, 0.0)
@@ -95,7 +95,7 @@ def test_char_tfidf_cross_group_semantics_and_intrinsic_ble_exclusion() -> None:
     themes_property = ScoringProperty(
         'themes',
         0.17,
-        make_idf_tversky(alpha=0.7, beta=0.3),
+        make_salience_tversky(alpha=0.7, beta=0.3),
         'idf-tversky-73-v1',
     )
     scores = score_candidates(
@@ -114,7 +114,7 @@ def test_char_tfidf_cross_group_semantics_and_intrinsic_ble_exclusion() -> None:
     assert s_map[2] == 0.0
 
     # Candidate 3: IntrinsicBLE = 0.0 (char-TFIDF excluded from IntrinsicBLE).
-    # Structured themes match: score = 0.17 * 1.0 = 0.17.
+    # Structured themes match: score = 0.17 * 1.10 (shared thematic leaf Theme.MUSIC) = 0.187.
     # Groups present: Semantic (via char_3_5g_tfidf) + Structured (via themes) -> 2 groups -> R_cross=1 -> 1.04.
-    # Final score = 0.17 * 1.04.
-    assert s_map[3] == pytest.approx(0.17 * 1.04)
+    # Final score = 0.17 * 1.10 * 1.04.
+    assert s_map[3] == pytest.approx(0.17 * 1.10 * 1.04)
