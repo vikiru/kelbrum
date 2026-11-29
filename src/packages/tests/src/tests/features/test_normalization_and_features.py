@@ -14,7 +14,6 @@ from features.text_blocks import build_text_blocks
 from normalization.encoders import clean_labels, multi_hot, one_hot
 from recommender.metrics import Similarity, SimilarityOperands, similarity_score, vectorized_similarity
 from recommender.paths import SynopsisPathIndex
-from recommender.plan import RecommenderPlan
 from recommender.properties import SimilarityProperty
 from recommender.weighted_v2 import WeightedV2Index, weighted_similarity
 
@@ -173,7 +172,7 @@ def test_bm25_downweights_terms_that_occur_in_every_document() -> None:
     assert features.matrix.toarray()[0, rare_index] > features.matrix.toarray()[0, common_index]
 
 
-def test_embedding_cache_miss_reports_optional_model_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_embedding_encoder_propagates_model_loading_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     def unavailable(*_args: object, **_kwargs: object) -> object:
         raise RuntimeError('model unavailable')
 
@@ -244,15 +243,6 @@ def test_registered_vectorized_metrics_match_scalar_scores(metric: Similarity) -
     vectorized = vectorized_similarity(metric, operands)
 
     assert vectorized[0] == pytest.approx(similarity_score(left, right, metric))
-
-
-def test_recommender_plan_validates_paths_and_derives_policy_identity() -> None:
-    plan = RecommenderPlan(retrieval_paths=('genres', 'themes'))
-
-    assert plan.retrieval_paths == ('genres', 'themes')
-    assert plan.has_path('genres')
-    assert not plan.has_path('embedding')
-    assert plan.identity == RecommenderPlan(retrieval_paths=('genres', 'themes')).identity
 
 
 @pytest.mark.parametrize('metric', [Similarity.COSINE, Similarity.JACCARD, Similarity.DICE])

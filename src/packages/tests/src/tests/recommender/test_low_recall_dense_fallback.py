@@ -3,9 +3,13 @@
 from types import SimpleNamespace
 
 import numpy as np
+import polars as pl
 import pytest
 
+from features.blocks import FeatureBundle
+from recommender.inputs import RecommenderInputs
 from recommender.pipeline import LOW_RECALL_FALLBACK_TRIGGER, Recommender
+from recommender.plan import RecommenderPlan
 from recommender.surfacing import RawRecommendation, SurfacingPolicy
 
 
@@ -148,3 +152,29 @@ def test_low_recall_fallback_respects_display_rules(
     assert [item.anime_id for item in items] == expected_ids
     assert items[0].score == primary_score
     assert all(item.score >= policy.minimum_score for item in items)
+
+
+def test_recommend_batch_backfills_a_sparse_slate_with_a_dense_match() -> None:
+    ids = np.asarray([1, 2, 3], dtype=np.int64)
+    frame = pl.DataFrame(
+        {
+            'mal_id': ids,
+            'title': ['Anchor', 'Dense match', 'Unrelated'],
+            'genres': [['Comedy'], ['Comedy'], ['Action']],
+            'themes': [[], [], []],
+            'demographics': [[], [], []],
+            'rating_class': ['PG', 'PG', 'PG'],
+            'manual_tags': [[], [], []],
+            'synopsis_features': ['A comedy.', 'Another comedy.', 'An action story.'],
+        }
+    )
+    embeddings = np.asarray([[1, 0], [0.8, 0.6], [0.9, 0.4]], dtype=np.float32)
+    recommender = Recommender(
+        RecommenderInputs(frame, FeatureBundle(ids, ()), synopsis_embedding_matrix=embeddings),
+        RecommenderPlan(retrieval_paths=('embedding',), scoring_paths=(), scoring_properties=()),
+    )
+
+    items = recommender.recommend_batch((1,), limit=2)[1]
+
+    assert [item.anime_id for item in items] == [2]
+    assert items[0].score == pytest.approx(0.40)
