@@ -1,18 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
 
 import { fisherYatesShuffle } from '@/shared/lib/fisher-yates-shuffle';
 
 export function useRandomRecommendations<T>(items: readonly T[] | undefined, limit: number): T[] {
-  const [recommendations, setRecommendations] = useState<T[]>(() => (items ?? []).slice(0, limit));
-
-  useEffect(() => {
+  return useMemo(() => {
     const availableItems = items ?? [];
     if (availableItems.length <= limit) {
-      setRecommendations(availableItems.slice(0, limit));
-      return;
+      return availableItems.slice(0, limit);
     }
-    setRecommendations(fisherYatesShuffle(availableItems).slice(0, limit));
+    return fisherYatesShuffle(availableItems).slice(0, limit);
   }, [items, limit]);
-
-  return recommendations;
 }
