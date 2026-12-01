@@ -36,6 +36,9 @@ pre-push:
 
     - name: Python verification
       root: src/packages
-      glob: '**/*.py'
-      exclude: 'experiments/**'
+      glob:
+        - '**/*.py'
+        - 'src/packages/pyproject.toml'
+        - 'src/packages/*/pyproject.toml'
+        - 'src/packages/uv.lock'
       run: 'uv run ruff format --check . && uv run ruff check . && uv run pyrefly check && uv run ty check'
