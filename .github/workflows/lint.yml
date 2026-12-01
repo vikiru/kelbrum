@@ -35,7 +35,7 @@ jobs:
           enable-cache: false
           python-version: '3.13'
       - name: Install Python dev dependencies
-        run: uv --directory src/packages sync --all-packages --dev
+        run: uv --directory src/packages sync --locked --all-packages --dev --extra embeddings
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Lint files
@@ -43,12 +43,12 @@ jobs:
       - name: Oxfmt formatting check
         run: pnpm exec oxfmt --check
       - name: Ruff lint
-        run: uv --directory src/packages run ruff check .
+        run: uv --directory src/packages run --no-sync ruff check .
       - name: Ruff formatting check
-        run: uv --directory src/packages run ruff format --check .
+        run: uv --directory src/packages run --no-sync ruff format --check .
       - name: Pyrefly type check
-        run: uv --directory src/packages run pyrefly check
+        run: uv --directory src/packages run --no-sync pyrefly check
       - name: ty type check
-        run: uv --directory src/packages run ty check
+        run: uv --directory src/packages run --no-sync ty check
       - name: Python tests
-        run: uv --directory src/packages run --package kelbrum-tests pytest -q tests/src/tests --tb=short
+        run: uv --directory src/packages run --no-sync --package kelbrum-tests pytest -q tests/src/tests --tb=short
