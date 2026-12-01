@@ -19,7 +19,7 @@ package = false
 exclude-newer = "7 days"
 
 [tool.uv.workspace]
-members = ["config", "storage", "processing", "normalization", "features", "catalogue", "graph", "recommender", "pipeline", "fetch", "export", "experiments", "tests"]
+members = ["config", "storage", "processing", "normalization", "features", "catalogue", "graph", "recommender", "pipeline", "fetch", "export", "tests"]
 
 [tool.uv.sources]
 config = { workspace = true }
@@ -32,7 +32,6 @@ features = { workspace = true }
 recommender = { workspace = true }
 pipeline = { workspace = true }
 fetch = { workspace = true }
-experiments = { workspace = true }
 export = { workspace = true }
 
 [tool.ruff]
