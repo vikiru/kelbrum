@@ -55,11 +55,13 @@ def test_directory_publication_is_safe_for_concurrent_readers(tmp_path: Path) ->
 
     with ThreadPoolExecutor(max_workers=1) as executor:
         reader = executor.submit(read_active_version)
-        for version in range(1, 21):
-            staging = create_staging_directory(active)
-            (staging / 'version.txt').write_text(str(version), encoding='utf-8')
-            publish_staged_directory(staging, active)
-        stop.set()
+        try:
+            for version in range(1, 21):
+                staging = create_staging_directory(active)
+                (staging / 'version.txt').write_text(str(version), encoding='utf-8')
+                publish_staged_directory(staging, active)
+        finally:
+            stop.set()
         reader.result()
 
     assert invalid_reads == []
@@ -117,7 +119,7 @@ def test_publish_staged_directory_rejects_dangling_symlink(tmp_path: Path) -> No
         publish_staged_directory(staging, active)
 
 
-def test_publish_staged_directory_falls_back_when_renameat2_fails(
+def test_publish_preserves_active_version_when_atomic_exchange_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fail_exchange(_first: Path, _second: Path) -> None:
@@ -131,7 +133,9 @@ def test_publish_staged_directory_falls_back_when_renameat2_fails(
     staging = create_staging_directory(active)
     (staging / 'version.txt').write_text('new', encoding='utf-8')
 
-    publish_staged_directory(staging, active)
+    with pytest.raises(RuntimeError, match='atomically replace') as error:
+        publish_staged_directory(staging, active)
 
-    assert (active / 'version.txt').read_text(encoding='utf-8') == 'new'
-    assert not staging.exists()
+    assert isinstance(error.value.__cause__, OSError)
+    assert (active / 'version.txt').read_text(encoding='utf-8') == 'old'
+    assert (staging / 'version.txt').read_text(encoding='utf-8') == 'new'

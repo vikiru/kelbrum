@@ -36,8 +36,13 @@ def publish_staged_directory(staging: Path, destination: Path) -> None:
         return
     if not destination.is_dir():
         raise ValueError('active artifact path must be a directory')
+    if sys.platform != 'linux':
+        raise RuntimeError(f'Could not atomically replace frontend artifacts at {destination} on {sys.platform}')
     staging.chmod(0o755)
-    _exchange_directories(staging, destination)
+    try:
+        _try_linux_exchange(staging, destination)
+    except OSError as error:
+        raise RuntimeError(f'Could not atomically replace frontend artifacts at {destination}: {error}') from error
     shutil.rmtree(staging, ignore_errors=True)
     log.info('Published staged frontend artifacts to {}.', destination)
 
@@ -65,17 +70,6 @@ def validate_staged_artifacts(staging: Path, expected_count: int) -> None:
     log.info('Validated {} staged frontend artifacts ({} anime).', len(paths), expected_count)
 
 
-def _exchange_directories(first: Path, second: Path) -> None:
-    if sys.platform == 'linux':
-        try:
-            _try_linux_exchange(first, second)
-        except OSError as error:
-            log.warning('Atomic renameat2 directory swap failed ({}); falling back to non-atomic swap.', error)
-            _fallback_exchange_directories(first, second)
-        return
-    _fallback_exchange_directories(first, second)
-
-
 def _try_linux_exchange(first: Path, second: Path) -> None:
     renameat2 = getattr(ctypes.CDLL(None, use_errno=True), 'renameat2', None)
     if renameat2 is None:
@@ -86,19 +80,3 @@ def _try_linux_exchange(first: Path, second: Path) -> None:
     if result != 0:
         error_number = ctypes.get_errno()
         raise OSError(error_number, 'atomic artifact directory exchange failed', str(second))
-
-
-def _fallback_exchange_directories(first: Path, second: Path) -> None:
-    """Swap two directories via a temporary backup when renameat2 is unavailable."""
-    backup = Path(tempfile.mkdtemp(prefix=f'.{second.name}.backup-', dir=second.parent))
-    try:
-        second.replace(backup)
-    except OSError:
-        shutil.rmtree(backup, ignore_errors=True)
-        raise
-    try:
-        first.replace(second)
-    except OSError:
-        backup.replace(second)
-        raise
-    backup.replace(first)
