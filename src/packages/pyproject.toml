@@ -98,6 +98,7 @@ skip-magic-trailing-comma = false
 
 [tool.pyrefly]
 preset = "strict"
+ignore-missing-imports = ["huggingface_hub", "torch"]
 project-includes = [
   "config/src",
   "catalogue/src",
@@ -129,6 +130,9 @@ search-path = [
 
 [tool.ty.environment]
 python-version = "3.13"
+
+[tool.ty.analysis]
+allowed-unresolved-imports = ["huggingface_hub", "torch"]
 
 [tool.ty.src]
 include = ["*/src"]

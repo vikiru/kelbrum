@@ -4,8 +4,6 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
-from huggingface_hub import snapshot_download
-
 from config import Settings, bind_logger, huggingface_model_path, setup_logging
 from features.constants import (
     DEFAULT_EMBEDDING_MODEL,
@@ -30,6 +28,13 @@ def download_embedding_model(
     destination: Path | None = None,
 ) -> Path:
     """Download a known alias or custom HF embedding model into the shared cache."""
+    try:
+        from huggingface_hub import snapshot_download  # noqa: PLC0415
+    except ModuleNotFoundError as error:
+        if error.name != 'huggingface_hub':
+            raise
+        raise RuntimeError('Install the features embeddings extra to download embedding models.') from error
+
     resolved_id = resolve_embedding_model_id(model_name)
     target = destination or huggingface_model_path(resolved_id)
     downloaded = snapshot_download(
