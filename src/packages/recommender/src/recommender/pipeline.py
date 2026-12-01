@@ -43,6 +43,7 @@ from recommender.inputs import RecommenderInputs
 from recommender.plan import RecommenderPlan
 from recommender.post_ranking import (
     AnimePostRankingMetadata,
+    _DenseSimilarityRanker,
     apply_metadata_post_ranking,
 )
 from recommender.qualification import (
@@ -72,6 +73,7 @@ from recommender.union import (
     UNION_POLICY_IDENTITY,
     RetrievalDiagnostics,
     RetrievalPath,
+    UnionCandidate,
     build_union,
 )
 
@@ -507,7 +509,7 @@ class Recommender:
         self,
         source_anime_ids: Sequence[int],
     ) -> Mapping[int, tuple[ScoredCandidate, ...]]:
-        """Return pre-qualification canonical similarity rows for experiments."""
+        """Retrieve, qualify, and score candidates for each source anime."""
         source_indices = tuple(
             self._catalogue_state.index_by_id[source_anime_id] for source_anime_id in source_anime_ids
         )
@@ -548,7 +550,7 @@ class Recommender:
                 ('genres', self._catalogue_state.genres_csr),
             ):
                 if csr_bundle is not None:
-                    weighted_matrix = csr_bundle[0]
+                    weighted_matrix = csr_bundle.matrix
                     batch_csr_intersections[prop_name] = (
                         weighted_matrix[source_index_list] @ weighted_matrix.T
                     ).tocsr()
@@ -645,68 +647,16 @@ class Recommender:
                 and hasattr(synopsis_ranker, 'pairwise_dense_similarities')
                 and scoring_candidates
             ):
-                target_indices = [
-                    self._catalogue_state.index_by_id[candidate.anime_id] for candidate in scoring_candidates
-                ]
-                fitted_paths = getattr(synopsis_ranker, 'fitted_paths', ())
-                active_scoring_paths = tuple(path for path in self._scoring_paths if path in fitted_paths)
-                bm25_similarities = (
-                    synopsis_ranker.pairwise_dense_similarities(RetrievalPath.BM25, source_index, target_indices)
-                    if RetrievalPath.BM25 in self._scoring_paths and RetrievalPath.BM25 in fitted_paths
-                    else np.zeros(len(target_indices), dtype=np.float32)
+                synopsis_pairwise_dense, rating_embedding_cosine = self._score_synopsis_candidates(
+                    synopsis_ranker,
+                    source_anime_id=source_anime_id,
+                    source_index=source_index,
+                    candidates=scoring_candidates,
+                    scoring_entity_ids=scoring_entity_ids,
+                    precomputed_cosine_row=(
+                        retrieval.embedding_cosines[row_number] if retrieval.embedding_cosines is not None else None
+                    ),
                 )
-                lsa_similarities = (
-                    synopsis_ranker.pairwise_dense_similarities(RetrievalPath.LSA, source_index, target_indices)
-                    if RetrievalPath.LSA in self._scoring_paths and RetrievalPath.LSA in fitted_paths
-                    else np.zeros(len(target_indices), dtype=np.float32)
-                )
-                if RetrievalPath.EMBEDDING in self._scoring_paths and RetrievalPath.EMBEDDING in fitted_paths:
-                    candidate_ids = [candidate.anime_id for candidate in scoring_candidates]
-                    cosine_target_ids = list(dict.fromkeys((*candidate_ids, *scoring_entity_ids.values())))
-                    cosine_target_indices = [
-                        self._catalogue_state.index_by_id[anime_id]
-                        for anime_id in cosine_target_ids
-                        if anime_id in self._catalogue_state.index_by_id
-                    ]
-                    resolved_cosine_ids = [
-                        anime_id for anime_id in cosine_target_ids if anime_id in self._catalogue_state.index_by_id
-                    ]
-                    if retrieval.embedding_cosines is not None:
-                        all_embedding_similarities = retrieval.embedding_cosines[row_number, cosine_target_indices]
-                    else:
-                        all_embedding_similarities = synopsis_ranker.pairwise_dense_similarities(
-                            RetrievalPath.EMBEDDING, source_index, cosine_target_indices
-                        )
-                    rating_embedding_cosine = {}
-                    for anime_id, similarity in zip(resolved_cosine_ids, all_embedding_similarities, strict=True):
-                        similarity_value = float(similarity)
-                        rating_embedding_cosine[anime_id] = similarity_value
-                        if np.isfinite(similarity):
-                            self._pairwise_dense_cosine_cache[(source_anime_id, anime_id)] = similarity_value
-                    embedding_similarities = np.array(
-                        [rating_embedding_cosine.get(anime_id, 0.0) for anime_id in candidate_ids],
-                        dtype=np.float32,
-                    )
-                    gate_center, gate_slope = resolve_sigmoid_gate_params(
-                        self._embedding_gate_low, self._embedding_gate_high
-                    )
-                    gated_embedding_similarities = sigmoid_embedding_gate_array(
-                        embedding_similarities,
-                        slope=gate_slope,
-                        center=gate_center,
-                    )
-                else:
-                    gated_embedding_similarities = np.zeros(len(target_indices), dtype=np.float32)
-                fused_synopsis_similarities = fuse_synopsis_vectors(
-                    bm25_similarities,
-                    lsa_similarities,
-                    gated_embedding_similarities,
-                    active_paths=active_scoring_paths,
-                )
-                synopsis_pairwise_dense = {
-                    candidate.anime_id: float(similarity)
-                    for candidate, similarity in zip(scoring_candidates, fused_synopsis_similarities, strict=True)
-                }
 
             catalog_view = getattr(self, '_catalog_view', None)
             if catalog_view is None:
@@ -729,6 +679,78 @@ class Recommender:
                 precomputed_csr_rows=precomputed_csr_rows,
             )
         return results
+
+    def _score_synopsis_candidates(
+        self,
+        synopsis_ranker: _DenseSimilarityRanker,
+        *,
+        source_anime_id: int,
+        source_index: int,
+        candidates: Sequence[UnionCandidate],
+        scoring_entity_ids: Mapping[int, int],
+        precomputed_cosine_row: np.ndarray | None,
+    ) -> tuple[dict[int, float], dict[int, float] | None]:
+        """Fuse synopsis scores and retain raw embedding cosines for later ranking."""
+        target_indices = [self._catalogue_state.index_by_id[candidate.anime_id] for candidate in candidates]
+        fitted_paths = getattr(synopsis_ranker, 'fitted_paths', ())
+        active_scoring_paths = tuple(path for path in self._scoring_paths if path in fitted_paths)
+        bm25_similarities = (
+            synopsis_ranker.pairwise_dense_similarities(RetrievalPath.BM25, source_index, target_indices)
+            if RetrievalPath.BM25 in self._scoring_paths and RetrievalPath.BM25 in fitted_paths
+            else np.zeros(len(target_indices), dtype=np.float32)
+        )
+        lsa_similarities = (
+            synopsis_ranker.pairwise_dense_similarities(RetrievalPath.LSA, source_index, target_indices)
+            if RetrievalPath.LSA in self._scoring_paths and RetrievalPath.LSA in fitted_paths
+            else np.zeros(len(target_indices), dtype=np.float32)
+        )
+        rating_embedding_cosine: dict[int, float] | None = None
+        if RetrievalPath.EMBEDDING in self._scoring_paths and RetrievalPath.EMBEDDING in fitted_paths:
+            candidate_ids = [candidate.anime_id for candidate in candidates]
+            cosine_target_ids = list(dict.fromkeys((*candidate_ids, *scoring_entity_ids.values())))
+            cosine_target_indices = [
+                self._catalogue_state.index_by_id[anime_id]
+                for anime_id in cosine_target_ids
+                if anime_id in self._catalogue_state.index_by_id
+            ]
+            resolved_cosine_ids = [
+                anime_id for anime_id in cosine_target_ids if anime_id in self._catalogue_state.index_by_id
+            ]
+            if precomputed_cosine_row is not None:
+                all_embedding_similarities = precomputed_cosine_row[cosine_target_indices]
+            else:
+                all_embedding_similarities = synopsis_ranker.pairwise_dense_similarities(
+                    RetrievalPath.EMBEDDING, source_index, cosine_target_indices
+                )
+            rating_embedding_cosine = {}
+            for anime_id, similarity in zip(resolved_cosine_ids, all_embedding_similarities, strict=True):
+                similarity_value = float(similarity)
+                rating_embedding_cosine[anime_id] = similarity_value
+                if np.isfinite(similarity):
+                    self._pairwise_dense_cosine_cache[(source_anime_id, anime_id)] = similarity_value
+            embedding_similarities = np.array(
+                [rating_embedding_cosine.get(anime_id, 0.0) for anime_id in candidate_ids],
+                dtype=np.float32,
+            )
+            gate_center, gate_slope = resolve_sigmoid_gate_params(self._embedding_gate_low, self._embedding_gate_high)
+            gated_embedding_similarities = sigmoid_embedding_gate_array(
+                embedding_similarities,
+                slope=gate_slope,
+                center=gate_center,
+            )
+        else:
+            gated_embedding_similarities = np.zeros(len(target_indices), dtype=np.float32)
+        fused_synopsis_similarities = fuse_synopsis_vectors(
+            bm25_similarities,
+            lsa_similarities,
+            gated_embedding_similarities,
+            active_paths=active_scoring_paths,
+        )
+        synopsis_pairwise_dense = {
+            candidate.anime_id: float(similarity)
+            for candidate, similarity in zip(candidates, fused_synopsis_similarities, strict=True)
+        }
+        return synopsis_pairwise_dense, rating_embedding_cosine
 
     def _scoring_catalog_view(self) -> ScoringCatalogView:
         state = self._catalogue_state

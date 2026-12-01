@@ -1,12 +1,81 @@
 from collections.abc import Mapping, Sequence
 
 import numpy as np
+import polars as pl
 import pytest
+from numpy.typing import NDArray
 
-from recommender.contracts import RawRecommendation
+from features.blocks import FeatureBundle
+from recommender import retrieval
+from recommender.contracts import RawRecommendation, RecommendationItem
+from recommender.inputs import RecommenderInputs
 from recommender.paths import RetrievalPath, SynopsisPathIndex
 from recommender.pipeline import Recommender
+from recommender.plan import RecommenderPlan
+from recommender.ranking import ScoredCandidate
+from recommender.retrieval import RetrievalBatch
 from recommender.surfacing import SurfacingPolicy
+
+
+def test_recommend_batch_preserves_embedding_scores_across_cosine_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    anime_ids = np.asarray([1, 2, 3], dtype=np.int64)
+    frame = pl.DataFrame(
+        {
+            'mal_id': anime_ids,
+            'title': ['Source', 'Closer match', 'Weaker match'],
+            'genres': [['Comedy']] * 3,
+            'themes': [[], [], []],
+            'demographics': [[], [], []],
+            'rating_class': ['PG'] * 3,
+            'manual_tags': [[], [], []],
+            'synopsis_features': ['Comedy.'] * 3,
+        }
+    )
+    embeddings = np.asarray([[1, 0], [0.96, 0.28], [0.8, 0.6]], dtype=np.float32)
+    used_precomputed_cosines: list[bool] = []
+    observed_cosines: list[dict[tuple[int, int], float]] = []
+
+    def recommend() -> tuple[RecommendationItem, ...]:
+        recommender = Recommender(
+            RecommenderInputs(frame, FeatureBundle(anime_ids, ()), synopsis_embedding_matrix=embeddings),
+            RecommenderPlan(retrieval_paths=('embedding',), scoring_paths=('embedding',)),
+        )
+        retrieve = recommender._retrieval.retrieve
+        post_ranking = recommender._apply_metadata_post_ranking
+
+        def capture_retrieval(
+            source_indices: Sequence[int],
+            *,
+            ineligible_ids_by_source: Sequence[frozenset[int]] | None = None,
+            ineligible_masks_by_source: Sequence[NDArray[np.bool_] | None] | None = None,
+        ) -> RetrievalBatch:
+            batch = retrieve(
+                source_indices,
+                ineligible_ids_by_source=ineligible_ids_by_source,
+                ineligible_masks_by_source=ineligible_masks_by_source,
+            )
+            used_precomputed_cosines.append(batch.embedding_cosines is not None)
+            return batch
+
+        def capture_post_ranking(source_id: int, candidates: Sequence[ScoredCandidate]) -> tuple[ScoredCandidate, ...]:
+            observed_cosines.append(dict(recommender._pairwise_dense_cosine_cache))
+            return post_ranking(source_id, candidates)
+
+        monkeypatch.setattr(recommender._retrieval, 'retrieve', capture_retrieval)
+        monkeypatch.setattr(recommender, '_apply_metadata_post_ranking', capture_post_ranking)
+        return recommender.recommend_batch((1,), limit=2)[1]
+
+    precomputed = recommend()
+    monkeypatch.setattr(retrieval, 'MAX_FULL_MATRIX_SCORE_BYTES', 0)
+    on_demand = recommend()
+
+    assert [item.anime_id for item in precomputed] == [2, 3]
+    assert [item.anime_id for item in on_demand] == [2, 3]
+    assert [item.score for item in on_demand] == pytest.approx([item.score for item in precomputed])
+    assert used_precomputed_cosines == [True, False]
+    assert len(observed_cosines) == 2
+    for cosines in observed_cosines:
+        assert cosines == pytest.approx({(1, 2): 0.96, (1, 3): 0.8})
 
 
 def test_recommend_batch_processes_bounded_batches_and_releases_pairwise_cache(
