@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
+import polars as pl
 import pytest
 
 from export.contracts import RecommendationChunkManifest
@@ -100,8 +101,8 @@ def _entry(anime_id: int, title: str) -> TenraiAnimeEntry:
     )
 
 
-@pytest.mark.parametrize('corrupt_parquet', [False, True], ids=['reuse-cache', 'recover-corrupt-cache'])
-def test_small_pipeline_runs_from_fake_client_to_temporary_export(tmp_path: Path, *, corrupt_parquet: bool) -> None:
+@pytest.mark.parametrize('cache_damage', [None, 'invalid-file', 'invalid-tags'])
+def test_small_pipeline_runs_from_fake_client_to_temporary_export(tmp_path: Path, *, cache_damage: str | None) -> None:
     entries = (_entry(1, 'One'), _entry(2, 'Two'))
     source_dir = tmp_path / 'source'
     output_dir = tmp_path / 'output'
@@ -152,12 +153,17 @@ def test_small_pipeline_runs_from_fake_client_to_temporary_export(tmp_path: Path
     assert {'homepage.json', 'top-100.json'} <= manifest_files
 
     canonical_path = output_dir / 'canonical.parquet'
-    if corrupt_parquet:
+    if cache_damage == 'invalid-file':
         canonical_path.write_bytes(b'corrupt parquet')
+    elif cache_damage == 'invalid-tags':
+        pl.read_parquet(canonical_path).with_columns(pl.lit('action').alias('manual_tags')).write_parquet(
+            canonical_path
+        )
 
     run_again = run_catalogue_pipeline(request)
 
     assert canonical_path.read_bytes().startswith(b'PAR1')
+    assert pl.read_parquet_schema(canonical_path)['manual_tags'] == pl.List(pl.String)
 
     assert run_again.manifest.anime_count == run.manifest.anime_count
     assert run_again.manifest.feature_block_names == run.manifest.feature_block_names

@@ -173,6 +173,7 @@ def test_canonical_from_row_populates_tags_state() -> None:
             'themes': [],
             'demographics': [],
             'tags_state': MetadataState.OBSERVED.value,
-        }
+        },
+        Path('canonical.parquet'),
     )
     assert record.tags_state is MetadataState.OBSERVED

@@ -1,6 +1,8 @@
 from pathlib import Path
 
 import msgspec
+import polars as pl
+import pytest
 
 from fetch.contracts import AnimeRelation, NamedResource, RelationEntry, Taxonomy
 from normalization.metadata import MetadataState
@@ -8,6 +10,21 @@ from processing.build import ProcessingResult, canonical_frame
 from processing.contracts import CanonicalAnime
 from processing.eligibility import EligibilityAudit
 from processing.persistence import load_canonical_parquet, write_canonical_parquet
+from storage.errors import CorruptArtifactError
+
+
+def test_canonical_parquet_validates_legacy_taxonomy_lists(tmp_path: Path) -> None:
+    path = tmp_path / 'canonical.parquet'
+    frame = pl.DataFrame({'mal_id': [1], 'title': ['Example'], 'genres': [['Action']], 'themes': [None]})
+    frame.write_parquet(path)
+
+    (record,) = load_canonical_parquet(path)
+    assert record.genres == (Taxonomy(0, 'Action'),)
+    assert record.themes == ()
+
+    frame.with_columns(pl.lit('Action').alias('genres')).write_parquet(path)
+    with pytest.raises(CorruptArtifactError, match=r'genres.*canonical\.parquet'):
+        load_canonical_parquet(path)
 
 
 def _record(anime_id: int) -> CanonicalAnime:

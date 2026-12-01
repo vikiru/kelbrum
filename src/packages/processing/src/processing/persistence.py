@@ -1,7 +1,7 @@
 """Persistence adapters for processing artifacts."""
 
 from pathlib import Path
-from typing import TypeVar, cast
+from typing import TypeVar
 
 import msgspec
 import polars as pl
@@ -12,6 +12,7 @@ from normalization.metadata import MetadataState
 from processing.build import ProcessingResult, canonical_frame
 from processing.constants import PROCESSING_AUDIT_SCHEMA_VERSION
 from processing.contracts import CanonicalAnime
+from storage.errors import CorruptArtifactError
 from storage.json_io import write_json
 from storage.tabular import read_parquet, write_parquet
 
@@ -21,7 +22,7 @@ Decoded = TypeVar('Decoded')
 def load_canonical_parquet_with_frame(path: Path) -> tuple[tuple[CanonicalAnime, ...], pl.DataFrame]:
     """Load canonical records alongside the ordered Parquet DataFrame in a single read."""
     frame = order_catalogue_frame(read_parquet(path))
-    records = tuple(_canonical_from_row(row) for row in frame.iter_rows(named=True))
+    records = tuple(_canonical_from_row(row, path) for row in frame.iter_rows(named=True))
     return records, frame
 
 
@@ -68,13 +69,20 @@ def write_processing_outputs(
     )
 
 
-def _canonical_from_row(row: dict[str, object]) -> CanonicalAnime:
+def _canonical_from_row(row: dict[str, object], path: Path) -> CanonicalAnime:
+    def string_list(field: str) -> tuple[str, ...]:
+        values = row.get(field)
+        if values is None:
+            return ()
+        if not isinstance(values, list):
+            raise CorruptArtifactError(f'Expected a list for {field!r} in canonical Parquet artifact {path}')
+        return tuple(str(value) for value in values)
+
     def names(field: str) -> tuple[Taxonomy, ...]:
         encoded = row.get(f'{field}_json')
         if isinstance(encoded, str):
             return msgspec.json.decode(encoded.encode(), type=tuple[Taxonomy, ...])
-        values = cast('list[object] | None', row.get(field)) or []
-        return tuple(Taxonomy(0, str(value)) for value in values)
+        return tuple(Taxonomy(0, value) for value in string_list(field))
 
     def decoded(field: str, target: type[Decoded], fallback: Decoded) -> Decoded:
         encoded = row.get(field)
@@ -126,7 +134,7 @@ def _canonical_from_row(row: dict[str, object]) -> CanonicalAnime:
         themes=names('themes'),
         demographics=names('demographics'),
         relations=decoded('relations_json', tuple[AnimeRelation, ...], ()),
-        manual_tags=tuple(str(value) for value in (cast('list[object] | None', row.get('manual_tags')) or [])),
+        manual_tags=string_list('manual_tags'),
         origin_language=optional_str('origin_language'),
         synopsis_state=_metadata_state(row.get('synopsis_state')),
         genres_state=_metadata_state(row.get('genres_state')),
