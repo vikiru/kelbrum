@@ -38,8 +38,8 @@ jobs:
         run: uv --directory src/packages sync --locked --all-packages --dev
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Lint files
-        run: pnpm lint
+      - name: Type-aware frontend lint
+        run: pnpm lint:typecheck
       - name: Oxfmt formatting check
         run: pnpm exec oxfmt --check
       - name: Ruff lint

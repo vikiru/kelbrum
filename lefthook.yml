@@ -9,7 +9,7 @@ pre-commit:
     - name: Format Python files
       root: src/packages
       glob: '**/*.py'
-      run: 'uvx ruff format {staged_files}'
+      run: 'uv run --locked ruff format {staged_files}'
       stage_fixed: true
 
     - name: Validate frontend files
@@ -19,7 +19,7 @@ pre-commit:
     - name: Validate Python files
       root: src/packages
       glob: '**/*.py'
-      run: 'uvx ruff check --fix {staged_files}'
+      run: 'uv run --locked ruff check --fix {staged_files}'
       stage_fixed: true
 
 commit-msg:
