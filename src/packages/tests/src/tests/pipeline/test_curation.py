@@ -1,11 +1,14 @@
+import pytest
+
 from features.tags import TagAssignment
 from pipeline.curation import CurationSnapshot, _tagged_anime_ids, audit_curation, load_curation_snapshot
 
 
+@pytest.mark.usefixtures('manual_theme_csv')
 def test_curation_snapshot_materializes_all_registry_identities() -> None:
     snapshot = load_curation_snapshot()
 
-    assert snapshot.theme_additions
+    assert snapshot.theme_additions == {10: ('time_travel',)}
     assert isinstance(snapshot.tagged_anime_ids, frozenset)
     assert snapshot.theme_identity
     assert snapshot.tag_identity

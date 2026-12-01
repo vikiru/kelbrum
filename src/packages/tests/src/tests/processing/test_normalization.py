@@ -128,6 +128,7 @@ def test_duration_to_minutes_handles_catalogue_duration_families(
     assert duration_to_minutes(raw_duration) == expected_minutes
 
 
+@pytest.mark.usefixtures('manual_theme_csv')
 def test_theme_corrections_are_typed_and_validated_resources() -> None:
     assert isinstance(get_manual_theme_additions()[0], ThemeCorrection)
     assert theme_correction_registry_identity() == theme_correction_registry_identity()

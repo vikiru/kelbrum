@@ -1,4 +1,9 @@
+from pathlib import Path
+
+import pytest
+
 from anime_catalogue.taxonomy import Theme
+from config.manual_data import MANUAL_EXCLUDED_IDS_JSONL_FILENAME
 from fetch.contracts import TenraiAnimeEntry
 from normalization.ratings import display_rating
 from processing.build import build_canonical
@@ -8,7 +13,6 @@ from processing.eligibility import (
     filter_entries,
     filter_non_recommendable_content,
 )
-from processing.excluded_ids import get_excluded_ids
 from recommender.rating_policy import RatingPolicy
 
 
@@ -71,8 +75,16 @@ def test_filter_audit_is_deterministic_and_reports_each_rule() -> None:
     assert audit.reasons_by_rule == (('year_after_cutoff', 1),)
 
 
-def test_filter_non_recommendable_content_rejects_curated_exclusions() -> None:
-    sample_id = next(iter(get_excluded_ids()))
+def test_filter_non_recommendable_content_rejects_curated_exclusions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sample_id = 999001
+    manual_dir = tmp_path / 'manual'
+    manual_dir.mkdir()
+    (manual_dir / MANUAL_EXCLUDED_IDS_JSONL_FILENAME).write_text(
+        f'{{"id":{sample_id},"reason":"non-narrative"}}\n', encoding='utf-8'
+    )
+    monkeypatch.setenv('KELBRUM_DATA_DIR', str(tmp_path))
     entries = [
         TenraiAnimeEntry(mal_id=sample_id, title='Excluded Sample', type='TV'),
         TenraiAnimeEntry(mal_id=9999999, title='Valid Narrative', type='TV'),
