@@ -1,16 +1,16 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
-  "project": ["src/frontend/tsconfig.json"],
-  "entry": [
-    "src/frontend/src/router.tsx",
-    "src/frontend/src/routes/**",
-    "src/frontend/*.config.ts"
-  ],
-  "ignoreDependencies": [
-    "@semantic-release/git",
-    "@semantic-release/npm",
-    "semantic-release"
-  ],
+  "workspaces": {
+    ".": {
+      "project": ["*.{js,mjs,cjs,ts}"],
+      "ignoreDependencies": ["@semantic-release/npm", "oxlint-tailwindcss", "tsrs"],
+      "ignoreBinaries": ["dev"]
+    },
+    "src/frontend": {
+      "entry": ["src/router.tsx", "src/routes/**/*.{ts,tsx}", "src/styles.css"],
+      "project": ["src/**/*.{ts,tsx,css}", "scripts/**/*.mjs", "*.config.ts"]
+    }
+  },
   "ignoreExportsUsedInFile": {
     "interface": true,
     "type": true
