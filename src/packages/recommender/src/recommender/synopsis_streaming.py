@@ -50,23 +50,28 @@ def merge_sparse_streaming_block(
         row_end = int(sparse_block.indptr[row_number + 1])
         if row_start == row_end:
             continue
-        cand_indices = np.asarray(sparse_block.indices[row_start:row_end], dtype=np.int32) + start
+        candidate_indices = np.asarray(sparse_block.indices[row_start:row_end], dtype=np.int32) + start
         row_scores = np.asarray(sparse_block.data[row_start:row_end], dtype=np.float32)
-        valid = np.isfinite(row_scores) & (row_scores > 0.0) & available[cand_indices] & (cand_indices != source_index)
+        valid = (
+            np.isfinite(row_scores)
+            & (row_scores > 0.0)
+            & available[candidate_indices]
+            & (candidate_indices != source_index)
+        )
         if (
             excluded_row_masks_by_source is not None
             and (row_mask := excluded_row_masks_by_source[row_number]) is not None
         ):
-            valid &= ~row_mask[cand_indices]
+            valid &= ~row_mask[candidate_indices]
         elif excluded_tuples is not None and excluded_tuples[row_number]:
-            valid &= ~np.isin(anime_ids[cand_indices], excluded_tuples[row_number])
+            valid &= ~np.isin(anime_ids[candidate_indices], excluded_tuples[row_number])
         if valid.any():
             merge_topk_row(
                 anime_ids,
                 top_scores,
                 top_indices,
                 row_number,
-                cand_indices[valid],
+                candidate_indices[valid],
                 row_scores[valid],
                 limit,
             )

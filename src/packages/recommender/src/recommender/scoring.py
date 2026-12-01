@@ -1,9 +1,10 @@
 """Weighted evidence scoring and similarity metrics for recommendations."""
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import cast
 
 import numpy as np
+from scipy.sparse import csr_matrix
 
 from anime_catalogue.subsumption import (
     SIBLINGS_BY_TOKEN,
@@ -31,6 +32,7 @@ from recommender.guards import SPECIFIC_HOOK_AND_TONE_TAGS as SPECIFIC_HOOK_AND_
 from recommender.language_policy import (
     LanguageCompatibilityPolicy,
 )
+from recommender.metrics import WeightedCsrIndex
 from recommender.ranking import RankingPolicy, ScoredCandidate, ScoreDescending
 from recommender.rating_policy import RatingPolicy
 from recommender.scoring_contracts import (
@@ -304,11 +306,11 @@ def _compute_base_similarity(
     clash_masks_by_id: Mapping[int, ClashFlag] | None,
     synopsis_scoring_paths: Sequence[str],
     similarity_tags_by_id: Mapping[int, frozenset[str]] | None,
-    tags_csr: tuple[Any, dict[str, int], np.ndarray] | None,
-    themes_csr: tuple[Any, dict[str, int], np.ndarray] | None,
-    genres_csr: tuple[Any, dict[str, int], np.ndarray] | None,
+    tags_csr: WeightedCsrIndex | None,
+    themes_csr: WeightedCsrIndex | None,
+    genres_csr: WeightedCsrIndex | None,
     index_by_id: Mapping[int, int] | None,
-    precomputed_csr_rows: Mapping[str, Any] | None = None,
+    precomputed_csr_rows: Mapping[str, csr_matrix] | None = None,
 ) -> _BaseSimilarityResult:
     """Compute vectorized synopsis, CSR metadata, and gated base content similarity."""
     num_candidates = len(candidates)
@@ -409,14 +411,17 @@ def _compute_base_similarity(
                 ):
                     continue
                 alpha, beta = prop_spec.csr_tversky_params
-                weighted_matrix, _, row_totals = csr_bundle
+                weighted_matrix = csr_bundle.matrix
+                row_totals = csr_bundle.row_totals
                 precomputed_row = precomputed_csr_rows.get(prop_name) if precomputed_csr_rows is not None else None
                 if precomputed_row is not None:
-                    intersection_weights = np.asarray(precomputed_row[0, candidate_row_indices].toarray()).ravel()
+                    # CSR indexing with an array of column indices returns a CSR matrix at runtime.
+                    candidate_intersections = cast('csr_matrix', precomputed_row[0, candidate_row_indices])
+                    intersection_weights = np.asarray(candidate_intersections.toarray()).ravel()
                 else:
-                    intersection_weights = np.asarray(
-                        (weighted_matrix[candidate_row_indices] @ weighted_matrix[source_row_index].T).toarray()
-                    ).ravel()
+                    candidate_rows = cast('csr_matrix', weighted_matrix[candidate_row_indices])
+                    source_row = weighted_matrix.getrow(source_row_index)
+                    intersection_weights = np.asarray((candidate_rows @ source_row.T).toarray()).ravel()
                 source_total_weight = float(row_totals[source_row_index])
                 candidate_total_weights = row_totals[candidate_row_indices]
                 source_only = np.maximum(0.0, source_total_weight - intersection_weights)
@@ -663,9 +668,9 @@ def score_candidates(
     parsed_genres_by_id: Mapping[int, frozenset[Genre]] | None = None,
     parsed_themes_by_id: Mapping[int, frozenset[Theme]] | None = None,
     tag_enums_by_id: Mapping[int, frozenset[Tag]] | None = None,
-    tags_csr: tuple[Any, dict[str, int], np.ndarray] | None = None,
-    themes_csr: tuple[Any, dict[str, int], np.ndarray] | None = None,
-    genres_csr: tuple[Any, dict[str, int], np.ndarray] | None = None,
+    tags_csr: WeightedCsrIndex | None = None,
+    themes_csr: WeightedCsrIndex | None = None,
+    genres_csr: WeightedCsrIndex | None = None,
     index_by_id: Mapping[int, int] | None = None,
     ratings_by_row: Sequence[str | None] | None = None,
     demographics_by_row: Sequence[frozenset[str]] | None = None,
@@ -677,7 +682,7 @@ def score_candidates(
     narrative_profiles_by_row: Sequence[NarrativeProfile | None] | None = None,
     synopses_by_row: Sequence[str | None] | None = None,
     languages_by_row: Sequence[str | None] | None = None,
-    precomputed_csr_rows: Mapping[str, Any] | None = None,
+    precomputed_csr_rows: Mapping[str, csr_matrix] | None = None,
 ) -> tuple[ScoredCandidate, ...]:
     """Score qualified candidates using the active synopsis channels and metadata."""
     del demographics_by_row
